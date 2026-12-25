@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
+import * as commentDialog from "./packages/tui/src/review/comment-dialog"
 import type { Plugin } from "@opencode/plugin/tui"
 import { DiffRenderable, TextareaRenderable } from "@opentui/core"
 import { trackPrompt } from "./packages/tui/src/review/editor"
@@ -86,7 +87,13 @@ test("wrapped rows resolve to the original source line", async () => {
   }
 })
 
+let restoreDialogs: (() => void) | undefined
+afterEach(() => { restoreDialogs?.(); restoreDialogs = undefined })
+
 function fixture(editor?: TextareaRenderable) {
+  const prompt = spyOn(commentDialog, "promptComment").mockResolvedValue("Fix it")
+  const choose = spyOn(commentDialog, "chooseCommentAction").mockResolvedValue("delete")
+  restoreDialogs = () => { prompt.mockRestore(); choose.mockRestore() }
   const state = { comments: [] as Comment[] }
   const calls: { text: string; sessionID: string; delivery: string }[] = []
   const ctx = {
@@ -96,7 +103,7 @@ function fixture(editor?: TextareaRenderable) {
     renderer: { currentFocusedEditor: editor },
     ui: {
       router: { current: () => ({ type: "session", sessionID: "original" }) },
-      dialog: { prompt: async () => "Fix it", select: async () => "delete", confirm: async () => false },
+      dialog: { confirm: async () => false },
       toast: { show() {} },
     },
     client: { session: { prompt: async (req: typeof calls[number]) => { calls.push(req) } } },
@@ -104,8 +111,23 @@ function fixture(editor?: TextareaRenderable) {
   const context = ctx as unknown as Plugin.Context
   createRoot(() => trackPrompt(context, { sessionID: "original", mode: "normal", showDetails: true }))
   const review = createReview(context, "original", () => {})
-  return { review, ctx, calls, state, context }
+  return { review, ctx, calls, state, context, prompt, choose }
 }
+
+test("edited comments keep paragraph breaks when added to the prompt", async () => {
+  await using ui = await createTestRenderer({ width: 100, height: 12 })
+  const editor = new TextareaRenderable(ui.renderer, { onSubmit: () => { throw Error("unexpected send") } })
+  ui.renderer.root.add(editor)
+  const { review, prompt } = fixture(editor)
+  prompt.mockResolvedValue("First\nSecond")
+  await review.edit(anchor("a", patch, start, end)!)
+  const comment = review.comments()[0]
+  prompt.mockResolvedValue("First\n\nRevised")
+  await review.edit(comment, comment)
+  expect(prompt.mock.calls[1][2]).toBe("First\nSecond")
+  await review.submit()
+  expect(editor.plainText).toContain("Review comment: First\n\nRevised")
+})
 
 test("append both files once after the selected draft without sending", async () => {
   await using ui = await createTestRenderer({ width: 100, height: 12 })
@@ -162,13 +184,13 @@ test("review sets follow session, command and normalized revision arguments", as
 })
 
 test("missing editor retains comments for editing and deletion", async () => {
-  const { review, ctx, calls } = fixture()
+  const { review, prompt, calls } = fixture()
   await review.edit(anchor("a", patch, start, end)!)
   await review.submit()
   expect(calls).toHaveLength(0)
   expect(review.comments()).toHaveLength(1)
   expect(review.comments()[0].active).toBe(true)
-  ctx.ui.dialog.prompt = async () => "Updated"
+  prompt.mockResolvedValue("Updated")
   await review.edit(review.comments()[0], review.comments()[0])
   expect(review.comments()[0].body).toBe("Updated")
   await review.manage(review.comments()[0])
@@ -203,11 +225,11 @@ test("reopening preserves toggles and edits; only active comments including orph
   await using ui = await createTestRenderer({ width: 100, height: 12 })
   const editor = new TextareaRenderable(ui.renderer, { onSubmit: () => { throw Error("unexpected send") } })
   ui.renderer.root.add(editor)
-  const { review, ctx, calls, context } = fixture(editor)
+  const { review, prompt, calls, context } = fixture(editor)
   await review.edit(anchor("a", patch, start, end)!)
   await review.edit(anchor("missing", patch, removed, removed)!)
   await review.toggle(review.comments()[0])
-  ctx.ui.dialog.prompt = async () => "Edited while inactive"
+  prompt.mockResolvedValue("Edited while inactive")
   await review.edit(review.comments()[0], review.comments()[0])
   const reopen = () => createReview(context, "original", () => {}, () => [{ file: "a", patch: patch.replace("+12", "+22") }])
   const next = reopen()

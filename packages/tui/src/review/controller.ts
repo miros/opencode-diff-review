@@ -1,8 +1,9 @@
 import type { Plugin } from "@opencode/plugin/tui"
 import { createHash, randomUUID } from "node:crypto"
 import type { Comparison } from "./git"
-import { isActive, label, locate, prompt, type Anchor, type Comment, type LocatedComment } from "./model"
+import { isActive, locate, prompt, type Anchor, type Comment, type LocatedComment } from "./model"
 import { appendReview } from "./editor"
+import { chooseCommentAction, promptComment } from "./comment-dialog"
 
 export type Review = ReturnType<typeof createReview>
 
@@ -41,12 +42,7 @@ export function createReview(ctx: Plugin.Context, sessionID: string, close: () =
 
   async function edit(target: Anchor, existing?: Comment) {
     if (inserting) return
-    const body = (await dialog.prompt({
-      title: label(target),
-      description: target.snippet.slice(0, 240),
-      placeholder: "Review comment",
-      value: existing?.body,
-    }))?.trim()
+    const body = (await promptComment(ctx, target, existing?.body))?.trim()
     if (!body || inserting) return
     await update(draft => {
       if (!existing) draft.comments.push({ ...target, body, id: randomUUID(), active: true })
@@ -97,14 +93,7 @@ export function createReview(ctx: Plugin.Context, sessionID: string, close: () =
   }
 
   async function manage(c: Comment) {
-    const action = await dialog.select({
-      title: label(c),
-      options: [
-        { title: "Edit", value: "edit", description: c.body },
-        { title: isActive(c) ? "Turn off" : "Turn on", value: "toggle" },
-        { title: "Delete", value: "delete" },
-      ],
-    })
+    const action = await chooseCommentAction(ctx, c)
     if (action === "edit") return edit(c, c)
     if (action === "toggle") return toggle(c)
     if (action === "delete") return remove(c)
