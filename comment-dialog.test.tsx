@@ -4,6 +4,8 @@ import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
 import { createSignal, type JSX } from "solid-js"
 import { chooseCommentAction, promptComment } from "./packages/tui/src/review/comment-dialog"
+import { createReview } from "./packages/tui/src/review/controller"
+import { showComments } from "./packages/tui/src/review/list"
 
 async function renderDialog(height: number, show: (ctx: Plugin.Context) => void) {
   const keys = new Map<string, () => void>()
@@ -46,6 +48,39 @@ async function open(value = "", height = 24, manage?: { active: boolean }) {
   const input = ui.renderer.root.findDescendantById("review-comment-input") as TextareaRenderable
   const preview = ui.renderer.root.findDescendantById("review-comment-preview") as ScrollBoxRenderable
   return { ...ui, input, preview, result }
+}
+
+for (const key of ["escape", "return"]) {
+  test(`${key} in the editor returns to the selected comment in a scrolled list`, async () => {
+    const state = { comments: Array.from({ length: 10 }, (_, i) => ({
+      id: String(i), file: "a.ts", side: "new", line: i + 1, end: i + 1, snippet: "code", body: `Note ${i + 1}`,
+    })) }
+    const ui = await renderDialog(20, ctx => {
+      Object.assign(ctx, { storage: { store: () => [state, async (update: (draft: typeof state) => void) => update(state)] } })
+      showComments(ctx, createReview(ctx, "session", () => {}))
+    })
+    try {
+      for (let i = 0; i < 6; i++) ui.press("down")
+      await ui.renderOnce()
+      const before = ui.captureCharFrame()
+      expect(before).toContain("Note 7")
+      expect(before).not.toContain("Note 1")
+      ui.press("return")
+      await ui.renderOnce()
+      const input = () => ui.renderer.root.findDescendantById("review-comment-input") as TextareaRenderable
+      expect(input().plainText).toBe("Note 7")
+      input().setText("Edited")
+      ui.press(key)
+      await ui.renderOnce()
+      await ui.renderOnce()
+      expect(ui.captureCharFrame()).toBe(key === "return" ? before.replace("Note 7", "Edited") : before)
+      ui.press("return")
+      await ui.renderOnce()
+      expect(input().plainText).toBe(key === "return" ? "Edited" : "Note 7")
+    } finally {
+      ui.renderer.destroy()
+    }
+  })
 }
 
 test("comment actions show the full comment without search and default to Edit", async () => {

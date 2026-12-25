@@ -58,7 +58,7 @@ Renames appear as a deletion and an addition.
 1. Open `/diff` inside a session. The home screen supports browsing only.
 2. Click a line number or drag along the gutter within one side of a hunk. Enter a comment.
 3. Repeat across files. New comments are active. Click a single-line marker or the comment below the file to edit, toggle or delete it.
-4. Press `c` to manage comments. Use the arrow keys to select a comment, `Space` to toggle it, `Enter` to edit it and `Delete` to remove it. Editing preserves its status.
+4. Press `c` to manage comments. Use the arrow keys to select a comment, `Space` to toggle it, `Enter` to edit it and `d` to remove it. Editing preserves its status.
 5. Press `Ctrl+Enter` or click **Add to prompt** to append active comments and their excerpts to the current draft.
 6. Edit the review in the session prompt. Press Enter when you want to send it.
 

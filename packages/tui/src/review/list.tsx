@@ -6,16 +6,17 @@ import { useTerminalDimensions } from "../util/terminal-dimensions"
 import type { Review } from "./controller"
 import { isActive, label, marker, type LocatedComment } from "./model"
 
-export function showComments(ctx: Plugin.Context, review: Review) {
-  ctx.ui.dialog.show(() => <CommentList ctx={ctx} review={review} />)
+export function showComments(ctx: Plugin.Context, review: Review, selectedId?: string) {
+  const initial = selectedId ? review.comments().findIndex(c => c.id === selectedId) : 0
+  ctx.ui.dialog.show(() => <CommentList ctx={ctx} review={review} initial={Math.max(0, initial)} />)
   ctx.ui.dialog.set({ size: "large", centered: true })
 }
 
-function CommentList({ ctx, review }: { ctx: Plugin.Context; review: Review }) {
+function CommentList({ ctx, review, initial }: { ctx: Plugin.Context; review: Review; initial: number }) {
   const { dialog } = ctx.ui
   const theme = ctx.theme.surface("dialog")
   const dimensions = useTerminalDimensions()
-  const [cursor, setCursor] = createSignal(0)
+  const [cursor, setCursor] = createSignal(initial)
   const count = () => review.comments().length
   const active = () => review.comments().filter(isActive).length
   const orphaned = () => review.comments().filter(c => c.orphaned).length
@@ -23,9 +24,10 @@ function CommentList({ ctx, review }: { ctx: Plugin.Context; review: Review }) {
   const rows = () => Math.max(1, Math.floor((dimensions().height - 12) / 2))
   const start = () => Math.max(0, index() - rows() + 1)
   const selected = () => review.comments()[index()]
-  function edit(c: LocatedComment) {
+  async function edit(c: LocatedComment) {
     dialog.clear()
-    void review.edit(c, c)
+    await review.edit(c, c)
+    showComments(ctx, review, c.id)
   }
   function submit() {
     if (!review.comments().some(isActive)) return
@@ -42,7 +44,7 @@ function CommentList({ ctx, review }: { ctx: Plugin.Context; review: Review }) {
     { bind: "down,j", title: "Next", run: () => setCursor(Math.min(count(), index() + 1)) },
     { bind: "space", title: "Toggle", run: () => { if (selected()) void review.toggle(selected()) } },
     { bind: "return", title: "Edit", run: () => { if (selected()) edit(selected()) } },
-    { bind: "delete", title: "Delete", run: () => { if (selected()) void review.remove(selected()) } },
+    { bind: "d", title: "Delete", run: () => { if (selected()) void review.remove(selected()) } },
     { bind: "x", title: "Disable all", run: () => void review.disableAll() },
     { bind: "o", title: "Remove all orphaned", run: removeOrphans },
     { bind: "ctrl+return", title: "Add to prompt", run: submit },
@@ -55,11 +57,11 @@ function CommentList({ ctx, review }: { ctx: Plugin.Context; review: Review }) {
           onMouseOver={() => setCursor(start() + i())}>
           <text truncate fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted}
             onMouseUp={() => void review.toggle(c)}>{marker(c)} {c.orphaned ? "Orphaned · " : ""}{label(c)}</text>
-          <text truncate fg={theme.text.base} onMouseUp={() => edit(c)}>  {c.body}</text>
+          <text wrapMode="none" truncate fg={theme.text.base} onMouseUp={() => edit(c)}>  {c.body.replace(/[\r\n]+/g, " ")}</text>
         </box>}
       </For>
     </box>
-    <text fg={theme.text.muted}>Space toggle · Enter edit · Delete remove · Esc close</text>
+    <text fg={theme.text.muted}>Space toggle · Enter edit · d remove · Esc close</text>
     <box>
       <box flexDirection="row" gap={3}>
         <text fg={active() ? theme.text.action.secondary.base : theme.text.muted}
