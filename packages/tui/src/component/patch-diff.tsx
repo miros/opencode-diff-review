@@ -13,6 +13,7 @@ import {
 } from "@opentui/core"
 import type { JSX } from "@opentui/solid"
 import { useRenderer } from "../context/renderer"
+import { useTheme } from "../context/theme"
 import { batch, createMemo, createSignal, For, onCleanup, Show, splitProps } from "solid-js"
 import { splitAddedPatch, splitPatchHunks, type AddedPatchChunk } from "../util/diff"
 import { attach } from "../review/gutter"
@@ -40,6 +41,7 @@ type Props = Omit<JSX.IntrinsicElements["diff"], "diff" | "lineNumberBg" | "ref"
 
 export function PatchDiff(props: Props) {
   const renderer = useRenderer()
+  const theme = useTheme()
   const [local, diffProps] = splitProps(props, ["diff", "hunkFg", "lineNumberBg", "ref", "scroll", "gutterPadding", "review", "file"])
   const hunks = createMemo(() => splitPatchHunks(local.diff))
   const chunks = createMemo(() => {
@@ -70,7 +72,7 @@ export function PatchDiff(props: Props) {
     },
   })
   const register = (index: number, node: DiffRenderable) => {
-    if (local.review && local.file) attach(node, local.review, local.file, renderer)
+    if (local.review && local.file) attach(node, local.review, local.file, renderer, () => theme.background.selection)
     nodes.set(index, node)
     onCleanup(() => nodes.delete(index))
   }

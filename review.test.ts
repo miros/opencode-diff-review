@@ -1,11 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import * as commentDialog from "./packages/tui/src/review/comment-dialog"
 import type { Plugin } from "@opencode/plugin/tui"
-import { DiffRenderable, TextareaRenderable } from "@opentui/core"
+import { DiffRenderable, LineNumberRenderable, RGBA, TextareaRenderable } from "@opentui/core"
 import { trackPrompt } from "./packages/tui/src/review/editor"
 import { createTestRenderer } from "@opentui/core/testing"
 import { createRoot } from "solid-js"
-import { anchor, fileMarkers, isActive, locate, type Comment } from "./packages/tui/src/review/model"
+import { anchor, fileMarkers, isActive, label, locate, type Comment } from "./packages/tui/src/review/model"
 import { attach, hit } from "./packages/tui/src/review/gutter"
 import { createReview, type Review } from "./packages/tui/src/review/controller"
 import { parseComparison } from "./packages/tui/src/review/git"
@@ -23,6 +23,7 @@ const patch = "@@ -7,3 +12,3 @@\n first\n-before\n+after\n last\n"
 const start = { side: "new", line: 12 } as const
 const end = { side: "new", line: 14 } as const
 const removed = { side: "old", line: 8 } as const
+const selection = () => RGBA.fromHex("#4050ab")
 
 test("ranges preserve context and exclude the opposite side", () => {
   expect(anchor("a", patch, end, start)?.snippet).toBe("first\nafter\nlast")
@@ -32,6 +33,76 @@ test("ranges preserve context and exclude the opposite side", () => {
 })
 
 for (const view of ["split", "unified"] as const) {
+  test(`${view} clicking a range marker opens the original comment with its full range`, async () => {
+    await using ui = await createTestRenderer({ width: 100, height: 12 })
+    const node = new DiffRenderable(ui.renderer, { diff: patch, view, width: 100, showLineNumbers: true })
+    ui.renderer.root.add(node)
+    const { review, choose, prompt } = fixture()
+    await review.edit(anchor("a", patch, start, end)!)
+    const titles: string[] = []
+    choose.mockImplementation(async (_, comment) => { titles.push(`manage ${label(comment)}`); return undefined })
+    prompt.mockImplementation(async (_, target) => { titles.push(`add ${label(target)}`); return undefined })
+    const dispose = createRoot(dispose => {
+      attach(node, review, "a", ui.renderer, selection)
+      return dispose
+    })
+    try {
+      await ui.renderOnce()
+      const dot = ui.captureCharFrame().split("\n")[0].indexOf("●")
+      expect(dot).toBeGreaterThan(0)
+      await ui.mockMouse.click(dot, 0)
+      await ui.mockMouse.click(dot - 1, 0)
+      expect(titles).toEqual(["manage a:12-14 (new)", "add a:12 (new)"])
+    } finally {
+      dispose()
+    }
+  })
+
+  test(`${view} dragging highlights only selected line numbers and restores their colors`, async () => {
+    const ui = await createTestRenderer({ width: 100, height: 12 })
+    const node = new DiffRenderable(ui.renderer, { diff: patch, view, width: 100, showLineNumbers: true })
+    ui.renderer.root.add(node)
+    const selected: unknown[] = []
+    const review = { comments: () => [], edit: (c: unknown) => selected.push(c) } as unknown as Review
+    const dispose = createRoot(dispose => {
+      attach(node, review, "a", ui.renderer, selection)
+      return dispose
+    })
+    try {
+      await ui.renderOnce()
+      const gutters = node.getChildren().filter(child => child instanceof LineNumberRenderable)
+      const gutter = gutters.at(-1)!
+      const original = gutter.getLineColors()
+      const left = gutters[0].getLineColors()
+      const x = gutter.x + 1
+      const last = view === "split" ? 2 : 3
+      const check = async (...rows: number[]) => {
+        await ui.renderOnce()
+        const expected = new Map(original.gutter)
+        for (const row of rows) expected.set(row, selection())
+        expect(gutter.getLineColors()).toEqual({ gutter: expected, content: original.content })
+        if (view === "split") expect(gutters[0].getLineColors()).toEqual(left)
+      }
+      await ui.mockMouse.pressDown(x, last)
+      await check(last)
+      await ui.mockMouse.emitMouseEvent("drag", x, 0)
+      await check(0, last - 1, last)
+      await ui.mockMouse.emitMouseEvent("drag", x, last - 1)
+      await check(last - 1, last)
+      await ui.mockMouse.release(x, last - 1)
+      await check()
+      expect(selected).toHaveLength(1)
+      await ui.mockMouse.pressDown(x, 0)
+      await ui.mockMouse.emitMouseEvent("drag", 1, 1)
+      await check()
+      await ui.mockMouse.release(1, 1)
+      expect(selected).toHaveLength(1)
+    } finally {
+      dispose()
+      await ui.dispose()
+    }
+  })
+
   test(`${view} gutter uses source positions and supports mouse ranges`, async () => {
     const ui = await createTestRenderer({ width: 100, height: 12 })
     const node = new DiffRenderable(ui.renderer, { diff: patch, view, width: 100, showLineNumbers: true })
@@ -45,7 +116,7 @@ for (const view of ["split", "unified"] as const) {
       manage: (c: unknown) => selected.push(c),
     } as unknown as Review
     const dispose = createRoot(dispose => {
-      attach(node, review, "a", ui.renderer)
+      attach(node, review, "a", ui.renderer, selection)
       return dispose
     })
     try {
