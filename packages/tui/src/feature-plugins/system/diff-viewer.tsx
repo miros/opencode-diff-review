@@ -31,7 +31,7 @@ import { useTheme, useThemes } from "../../context/theme"
 import { PatchDiff, type PatchDiffRef } from "../../component/patch-diff"
 import { createReview, type Review } from "../../review/controller"
 import { trackPrompt } from "../../review/editor"
-import { isActive, label, marker } from "../../review/model"
+import { commentTargets, isActive, label, marker, type LocatedComment } from "../../review/model"
 import { showComments } from "../../review/list"
 import { compare, describe, parseComparison, revisionOptions, type Comparison } from "../../review/git"
 import {
@@ -410,7 +410,7 @@ export function DiffViewerContent(props: {
   const files = () => props.files
   const comments = createMemo(() => props.review?.comments() ?? [])
   const active = createMemo(() => comments().filter(isActive).length)
-  const openComments = () => { if (props.review) showComments(props.context, props.review) }
+  const openComments = () => { if (props.review) showComments(props.context, props.review, jumpToComment, focusedComment()) }
   const docked = () => props.panel?.presentation === "panel"
   const width = () => props.panel?.width ?? dimensions().width
   // Docked panels and narrow full screens share the compact layout: no file tree, flush cards, and a footer.
@@ -445,6 +445,9 @@ export function DiffViewerContent(props: {
   const [fileMenu, setFileMenu] = createSignal<FileMenuState>()
   const patchScrollAcceleration = createMemo(() => getScrollAcceleration(config.data))
   const patchFileIndexes = createMemo(() => orderedPatchFileIndexes(flattenFileTree(fileTree())))
+  const targets = createMemo(() => commentTargets(comments(), files(), patchFileIndexes(), view()))
+  const [focusedComment, setFocusedComment] = createSignal<string>()
+  const [revealedReviewed, setRevealedReviewed] = createSignal<ReadonlySet<string>>(new Set())
   const helpShortcut = () => props.context.keymap.shortcuts("diff.help")[0]
   let scroll: ScrollBoxRenderable | undefined
   const patchNodeByFileIndex = new Map<number, BoxRenderable>()
@@ -457,11 +460,14 @@ export function DiffViewerContent(props: {
     setSelectedFileIndex(undefined)
     setSelectedHunk(undefined)
     setReviewedFileNames(new Set<string>())
+    setRevealedReviewed(new Set<string>())
+    setFocusedComment(undefined)
     setExhaustedFileIndex(undefined)
     setFileMenu(undefined)
   })
 
   const clearPatchSelection = () => {
+    setFocusedComment(undefined)
     setPendingPatchScrollFileIndex(undefined)
     setSelectedHunk(undefined)
     if (!singlePatch()) setSelectedFileIndex(undefined)
@@ -491,6 +497,7 @@ export function DiffViewerContent(props: {
   }
 
   const selectPatchFile = (fileIndex: number) => {
+    setFocusedComment(undefined)
     setPendingPatchScrollFileIndex(undefined)
     setExhaustedFileIndex(undefined)
     revealFileTreeFile(fileIndex)
@@ -575,6 +582,51 @@ export function DiffViewerContent(props: {
     setSelectedHunk({ fileIndex: next.fileIndex, hunkIndex: next.hunkIndex, scrollTop: patchScroll.scrollTop })
   }
 
+  function jumpToComment(comment: LocatedComment) {
+    const target = targets().find(item => item.comment.id === comment.id)
+    if (!target) return
+    const { fileIndex } = target
+    if (reviewedFileNames().has(comment.file)) {
+      setRevealedReviewed(previous => new Set(previous).add(comment.file))
+    }
+    selectPatchFile(fileIndex)
+    setSelectedHunk(undefined)
+    setFocusedComment(comment.id)
+    const align = () => {
+      if (!scroll || scroll.isDestroyed || focusedComment() !== comment.id) return
+      const bounds = patchDiffByFileIndex.get(fileIndex)?.bounds(comment)
+      if (!bounds) return
+      const padding = Math.min(3, Math.max(0, scroll.viewport.height - FILE_HEADER_HEIGHT - 1))
+      scroll.scrollTo(Math.max(0, bounds.top - scroll.content.y - FILE_HEADER_HEIGHT - padding))
+    }
+    // Recheck after the destination file mounts and wrapped rows have been laid out.
+    renderer.requestAnimationFrame(() => {
+      align()
+      renderer.requestAnimationFrame(align)
+    })
+  }
+
+  function jumpRelativeComment(direction: -1 | 1) {
+    const items = targets()
+    if (!items.length) return
+    const current = items.findIndex(item => item.comment.id === focusedComment())
+    if (current >= 0) {
+      jumpToComment(items[(current + direction + items.length) % items.length].comment)
+      return
+    }
+    const file = singlePatch() ? selectedFileIndex() ?? currentPatchFileIndex() : currentPatchFileIndex()
+    const rank = file === undefined ? -1 : patchFileIndexes().indexOf(file)
+    const candidates = direction === 1 ? items : items.toReversed()
+    const next = candidates.find(item => {
+      if (item.rank !== rank) return (item.rank - rank) * direction > 0
+      const bounds = patchDiffByFileIndex.get(item.fileIndex)?.bounds(item.comment)
+      if (!bounds || !scroll) return direction === 1
+      const top = scroll.viewport.y + FILE_HEADER_HEIGHT
+      return direction === 1 ? bounds.top >= top : bounds.top < top
+    })
+    jumpToComment((next ?? candidates[0]).comment)
+  }
+
   const firstPatchFileIndex = () => patchFileIndexes()[0]
   const visiblePatchFiles = createMemo(() => {
     if (!singlePatch()) {
@@ -638,6 +690,13 @@ export function DiffViewerContent(props: {
     const anchor = current === undefined ? undefined : patchNodeByFileIndex.get(current)
     const offset = anchor && scroll ? scroll.viewport.y - anchor.y : undefined
     const reviewed = reviewedFileNames().has(file)
+    if (revealedReviewed().has(file)) {
+      setRevealedReviewed(previous => {
+        const next = new Set(previous)
+        next.delete(file)
+        return next
+      })
+    }
     setReviewedFileNames((reviewed) => {
       const next = new Set(reviewed)
       if (next.has(file)) next.delete(file)
@@ -673,6 +732,8 @@ export function DiffViewerContent(props: {
 
   const commands: KeymapCommand[] = [
     { bind: "c", title: "Review comments", enabled: () => !!props.review, run: openComments },
+    { bind: "alt+[", title: "Previous comment", enabled: () => targets().length > 0, run: () => jumpRelativeComment(-1) },
+    { bind: "alt+]", title: "Next comment", enabled: () => targets().length > 0, run: () => jumpRelativeComment(1) },
     { bind: "ctrl+return", title: "Add review to prompt", enabled: () => !!props.review, run: () => void props.review?.submit() },
     {
       id: "diff.close",
@@ -1094,6 +1155,7 @@ export function DiffViewerContent(props: {
                   <For each={visiblePatchFiles()}>
                     {(entry, index) => {
                       const reviewed = () => reviewedFileNames().has(entry.file.file)
+                      const collapsed = () => reviewed() && !revealedReviewed().has(entry.file.file)
                       const notes = createMemo(() => comments().filter(c => !c.orphaned && c.file === entry.file.file))
                       const background = () =>
                         reviewed() ? theme.background.raised.high : theme.diff.background.context
@@ -1156,18 +1218,20 @@ export function DiffViewerContent(props: {
                                   -{entry.file.deletions}
                                 </text>
                               </Show>
-                              <Show when={reviewed()}>
+                              <Show when={collapsed()}>
                                 <box position="absolute" left={-leftInset()} right={-rightInset()} bottom={0} height={1}>
                                   <CardGap glyph="▀" card={background()} surface={surface()} left={leftInset()} right={rightInset()} />
                                 </box>
                               </Show>
                             </box>
-                            <Show when={!reviewed()}>
+                            <Show when={!collapsed()}>
                               <Show when={notes().length > 0}>
                                 <box paddingBottom={1}>
                                   <For each={notes()}>
                                     {(c) => <text fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted} paddingLeft={2}
-                                      onMouseUp={() => void props.review?.manage(c)}>{marker(c)} {label(c)}  {c.body}</text>}
+                                      onMouseUp={event => { if (event.button === MouseButton.LEFT) jumpToComment(c) }}>
+                                      {marker(c)} {label(c)}  {c.body}
+                                    </text>}
                                   </For>
                                 </box>
                               </Show>
@@ -1204,6 +1268,7 @@ export function DiffViewerContent(props: {
                                   {(patch) => (
                                     <PatchDiff
                                       review={props.review}
+                                      focusedComment={focusedComment()}
                                       file={entry.file.file}
                                       ref={(component) => {
                                         patchDiffByFileIndex.set(entry.fileIndex, component)
@@ -1361,6 +1426,8 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean;
           label: props.single ? "Review + next / reopen" : "Review + collapse / reopen",
         },
         { shortcut: shortcut("diff.next_hunk", "diff.previous_hunk"), label: "Next / previous change" },
+        { shortcut: () => "alt+[ / alt+]", label: "Previous / next comment" },
+        { shortcut: () => "c", label: "Review comments (Enter to jump, e to edit)" },
         { shortcut: () => "right-click", label: "File menu (heading or tree)" },
       ],
     },

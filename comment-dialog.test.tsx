@@ -57,7 +57,7 @@ for (const key of ["escape", "return"]) {
     })) }
     const ui = await renderDialog(20, ctx => {
       Object.assign(ctx, { storage: { store: () => [state, async (update: (draft: typeof state) => void) => update(state)] } })
-      showComments(ctx, createReview(ctx, "session", () => {}))
+      showComments(ctx, createReview(ctx, "session", () => {}), () => { throw Error("unexpected jump") })
     })
     try {
       for (let i = 0; i < 6; i++) ui.press("down")
@@ -65,7 +65,7 @@ for (const key of ["escape", "return"]) {
       const before = ui.captureCharFrame()
       expect(before).toContain("Note 7")
       expect(before).not.toContain("Note 1")
-      ui.press("return")
+      ui.press("e")
       await ui.renderOnce()
       const input = () => ui.renderer.root.findDescendantById("review-comment-input") as TextareaRenderable
       expect(input().plainText).toBe("Note 7")
@@ -74,7 +74,7 @@ for (const key of ["escape", "return"]) {
       await ui.renderOnce()
       await ui.renderOnce()
       expect(ui.captureCharFrame()).toBe(key === "return" ? before.replace("Note 7", "Edited") : before)
-      ui.press("return")
+      ui.press("e")
       await ui.renderOnce()
       expect(input().plainText).toBe(key === "return" ? "Edited" : "Note 7")
     } finally {
@@ -82,6 +82,53 @@ for (const key of ["escape", "return"]) {
     }
   })
 }
+
+for (const text of ["a.ts:2 (new)", "Second note"]) {
+  test(`clicking ${text} jumps to the corresponding review comment`, async () => {
+    const comments = ["First note", "Second note"].map((body, i) => ({
+      id: String(i), file: "a.ts", side: "new", line: i + 1, end: i + 1, snippet: "code", body,
+    }))
+    const jumped: string[] = []
+    const ui = await renderDialog(24, ctx => {
+      Object.assign(ctx, { storage: { store: () => [{ comments }, () => {}] } })
+      showComments(ctx, createReview(ctx, "session", () => {}), c => jumped.push(c.body))
+    })
+    try {
+      const lines = ui.captureCharFrame().split("\n")
+      const y = lines.findIndex(line => line.includes(text))
+      await ui.mockMouse.click(lines[y].indexOf(text), y)
+      await ui.renderOnce()
+      expect(jumped).toEqual(["Second note"])
+      expect(ui.captureCharFrame()).not.toContain("Review comments")
+    } finally {
+      ui.renderer.destroy()
+    }
+  })
+}
+
+test("Enter jumps to the selected comment after returning from edit", async () => {
+  const comments = ["one", "two"].map((id, i) => ({
+    id, file: "a.ts", side: "new", line: i + 1, end: i + 1, snippet: "code", body: id,
+  }))
+  const jumped: string[] = []
+  const ui = await renderDialog(24, ctx => {
+    Object.assign(ctx, { storage: { store: () => [{ comments }, () => {}] } })
+    showComments(ctx, createReview(ctx, "session", () => {}), c => jumped.push(c.id))
+  })
+  try {
+    ui.press("down")
+    ui.press("e")
+    await ui.renderOnce()
+    ui.press("escape")
+    await ui.renderOnce()
+    ui.press("return")
+    await ui.renderOnce()
+    expect(jumped).toEqual(["two"])
+    expect(ui.captureCharFrame()).not.toContain("Review comments")
+  } finally {
+    ui.renderer.destroy()
+  }
+})
 
 test("comment actions show the full comment without search and default to Edit", async () => {
   const ui = await open("First paragraph\n\nSecond paragraph", 24, { active: true })

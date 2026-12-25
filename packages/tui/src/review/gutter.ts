@@ -1,20 +1,56 @@
 import type { CliRenderer, CodeRenderable, DiffRenderable, LineNumberRenderable, LineSign, MouseEvent, RGBA } from "@opentui/core"
 import { onCleanup } from "solid-js"
+import { tint } from "../theme/color"
 import type { Review } from "./controller"
 import { anchor, isActive, marker, type Comment, type Point } from "./model"
-
-function markedComment(comments: Comment[], point: Point) {
-  const matches = comments.filter(c => c.line === point.line && c.side === point.side)
-  return matches.find(isActive) ?? matches[0]
-}
 
 function gutters(node: DiffRenderable) {
   return node.getChildren().filter((child): child is LineNumberRenderable => "getLineNumbers" in child)
 }
 
+// Each rendered hunk has its own line map. Unified context rows belong to both sides.
+function* sourceRows(node: DiffRenderable, gutter: LineNumberRenderable, signs = gutter.getLineSigns()) {
+  const split = node.view === "split"
+  const left = split && gutters(node)[0] === gutter
+  let old = Number(/^@@ -(\d+)/m.exec(node.diff)?.[1])
+  for (const [row, line] of gutter.getLineNumbers()) {
+    if (split) {
+      yield { row, old: left ? line : undefined, new: left ? undefined : line }
+      continue
+    }
+    const sign = signs.get(row)?.after?.trim().at(-1)
+    yield { row, old: sign === "+" ? undefined : old, new: sign === "-" ? undefined : line }
+    if (sign !== "+") old++
+  }
+}
+
+export function commentBounds(node: DiffRenderable, comment: Comment) {
+  for (const gutter of gutters(node)) {
+    const code = gutter.getChildren().find((child): child is CodeRenderable => "lineInfo" in child)
+    if (!code) continue
+    let first: number | undefined
+    let last: number | undefined
+    for (const source of sourceRows(node, gutter)) {
+      const line = source[comment.side]
+      if (line === comment.line) first = source.row
+      if (line === comment.end) last = source.row
+    }
+    if (first === undefined || last === undefined) continue
+    const rows = code.lineInfo.lineSources
+    const start = rows.indexOf(first)
+    const end = rows.lastIndexOf(last)
+    if (start >= 0 && end >= start) return { top: code.y + start, bottom: code.y + end }
+  }
+}
+
 function sideOf(node: DiffRenderable, gutter: LineNumberRenderable, row: number, signs?: Map<number, LineSign>): Point["side"] {
   if (node.view === "split") return gutters(node)[0] === gutter ? "old" : "new"
   return (signs ?? gutter.getLineSigns()).get(row)?.after?.endsWith("-") ? "old" : "new"
+}
+
+function markerColumn(gutter: LineNumberRenderable, code: CodeRenderable) {
+  const layout = gutter.getGutterLayout()
+  return code.x - layout.paddingRight - Math.max(2, layout.minAfterWidth)
 }
 
 function gutterHit(node: DiffRenderable, x: number, y: number) {
@@ -25,11 +61,9 @@ function gutterHit(node: DiffRenderable, x: number, y: number) {
     const row = sources[y - code.y]
     const line = gutter.getLineNumbers().get(row)
     if (line === undefined) continue
-    const layout = gutter.getGutterLayout()
-    // The marker and diff sign occupy two cells after the line number.
-    const markerX = code.x - layout.paddingRight - Math.max(2, layout.minAfterWidth)
+    const markerX = markerColumn(gutter, code)
     const onMarker = x === markerX && sources[y - code.y - 1] !== row
-    return { gutter, point: { line, side: sideOf(node, gutter, row) }, onMarker }
+    return { gutter, row, point: { line, side: sideOf(node, gutter, row) }, onMarker }
   }
 }
 
@@ -61,7 +95,9 @@ function preview(node: DiffRenderable, gutter: LineNumberRenderable, start: Poin
   return { start, highlight }
 }
 
-export function attach(node: DiffRenderable, review: Review, file: string, renderer: CliRenderer, selection: () => RGBA) {
+export function attach(node: DiffRenderable, review: Review, file: string, renderer: CliRenderer, selection: () => RGBA,
+  focused: () => string | undefined = () => undefined) {
+  const markers = new WeakMap<Map<number, number>, Map<number, Comment>>()
   let drag: (ReturnType<typeof preview> & { onMarker: boolean }) | undefined
   node.onMouseDown = event => {
     drag?.highlight()
@@ -86,7 +122,8 @@ export function attach(node: DiffRenderable, review: Review, file: string, rende
     event.stopPropagation()
     const b = release.point
     if (onMarker && release.onMarker && a.line === b.line && a.side === b.side) {
-      const comment = markedComment(review.comments().filter(c => !c.orphaned && c.file === file), a)
+      const id = markers.get(release.gutter.getLineNumbers())?.get(release.row)?.id
+      const comment = review.comments().find(c => c.id === id && !c.orphaned)
       if (comment) return void review.manage(comment)
     }
     const target = anchor(file, node.diff, a, b)
@@ -110,7 +147,9 @@ export function attach(node: DiffRenderable, review: Review, file: string, rende
     const comments = review.comments()
     if (!comments.length && !version) return
     const relevant = comments.filter(c => !c.orphaned && c.file === file)
-    const key = relevant.map(c => `${c.id}:${c.line}:${marker(c)}`).join(",")
+    const focus = focused()
+    const key = relevant.map(c => `${c.id}:${c.side}:${c.line}:${c.end}:${marker(c)}:${c.id === focus}`).join(",")
+    if (drag && key !== version) return
     if (key !== version) {
       restore.forEach(fn => fn())
       restore.clear()
@@ -124,15 +163,37 @@ export function attach(node: DiffRenderable, review: Review, file: string, rende
       seen.add(numbers)
       const signs = gutter.getLineSigns()
       const marked = new Map(signs)
-      for (const [row, line] of numbers) {
-        const c = markedComment(relevant, { line, side: sideOf(node, gutter, row, signs) })
+      restore.get(gutter)?.()
+      const starts = new Map<number, Comment>()
+      markers.set(numbers, starts)
+      const colors = gutter.getLineColors()
+      const painted: number[] = []
+      const accent = selection()
+      const priority = (c: Comment) => c.id === focus ? 2 : isActive(c) ? 1 : 0
+      const ordered = relevant.toSorted((a, b) => priority(b) - priority(a))
+      for (const source of sourceRows(node, gutter, signs)) {
+        const { row } = source
+        const range = ordered.find(c => {
+          const line = source[c.side]
+          return line !== undefined && line >= c.line && line <= c.end
+        })
+        if (!range) continue
+        const base = colors.gutter.get(row) ?? gutter.bg
+        const color = range.id === focus ? accent : isActive(range) ? tint(base, accent, 0.55) : tint(base, gutter.fg, 0.2)
+        gutter.setLineColor(row, { gutter: color, content: colors.content.get(row) })
+        painted.push(row)
+        const c = ordered.find(c => source[c.side] === c.line)
         if (!c) continue
+        starts.set(row, c)
         const sign = signs.get(row)
         marked.set(row, { ...sign, after: `${marker(c)}${sign?.after?.trim() || " "}` })
       }
       gutter.setLineSigns(marked)
       restore.set(gutter, () => {
-        if (!gutter.isDestroyed && numbers === gutter.getLineNumbers()) gutter.setLineSigns(signs)
+        if (gutter.isDestroyed || numbers !== gutter.getLineNumbers()) return
+        markers.delete(numbers)
+        gutter.setLineSigns(signs)
+        for (const row of painted) gutter.setLineColor(row, { gutter: colors.gutter.get(row), content: colors.content.get(row) })
       })
     }
   }

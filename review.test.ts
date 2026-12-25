@@ -6,7 +6,7 @@ import { trackPrompt } from "./packages/tui/src/review/editor"
 import { createTestRenderer } from "@opentui/core/testing"
 import { createRoot } from "solid-js"
 import { anchor, fileMarkers, isActive, label, locate, type Comment } from "./packages/tui/src/review/model"
-import { attach, hit } from "./packages/tui/src/review/gutter"
+import { attach, commentBounds, hit } from "./packages/tui/src/review/gutter"
 import { createReview, type Review } from "./packages/tui/src/review/controller"
 import { parseComparison } from "./packages/tui/src/review/git"
 import { fileTreeColumns } from "./packages/tui/src/feature-plugins/system/diff-viewer-file-tree-utils"
@@ -33,6 +33,52 @@ test("ranges preserve context and exclude the opposite side", () => {
 })
 
 for (const view of ["split", "unified"] as const) {
+  test(`${view} comment ranges stay highlighted after dragging and restore on removal`, async () => {
+    await using ui = await createTestRenderer({ width: 100, height: 12 })
+    const node = new DiffRenderable(ui.renderer, { diff: patch, view, width: 100, showLineNumbers: true })
+    ui.renderer.root.add(node)
+    const { review, state } = fixture()
+    let focus: string | undefined
+    const dispose = createRoot(dispose => {
+      attach(node, review, "a", ui.renderer, selection, () => focus)
+      return dispose
+    })
+    try {
+      await ui.renderOnce()
+      const gutter = node.getChildren().filter(c => c instanceof LineNumberRenderable).at(-1)!
+      const original = gutter.getLineColors()
+      const comment = { ...anchor("a", patch, start, end)!, id: "1", body: "test", active: true }
+      state.comments.push(comment)
+      await ui.renderOnce()
+      const active = gutter.getLineColors()
+      const last = view === "split" ? 2 : 3
+      expect(commentBounds(node, comment)).toEqual({ top: 0, bottom: last })
+      expect(active.content).toEqual(original.content)
+      for (const row of [0, last - 1, last]) expect(active.gutter.get(row)).not.toEqual(original.gutter.get(row))
+      if (view === "unified") expect(active.gutter.get(1)).toEqual(original.gutter.get(1))
+      await ui.mockMouse.pressDown(gutter.x + 1, 0)
+      await ui.renderOnce()
+      expect(gutter.getLineColors().gutter.get(0)).toEqual(selection())
+      await ui.mockMouse.emitMouseEvent("drag", gutter.x + 12, 0)
+      await ui.mockMouse.release(gutter.x + 12, 0)
+      await ui.renderOnce()
+      expect(gutter.getLineColors()).toEqual(active)
+      comment.active = false
+      await ui.renderOnce()
+      const muted = gutter.getLineColors().gutter.get(last)
+      expect(muted).not.toEqual(active.gutter.get(last))
+      expect(muted).not.toEqual(original.gutter.get(last))
+      focus = comment.id
+      await ui.renderOnce()
+      expect(gutter.getLineColors().gutter.get(last)).toEqual(selection())
+      state.comments.pop()
+      await ui.renderOnce()
+      expect(gutter.getLineColors()).toEqual(original)
+    } finally {
+      dispose()
+    }
+  })
+
   test(`${view} clicking a range marker opens the original comment with its full range`, async () => {
     await using ui = await createTestRenderer({ width: 100, height: 12 })
     const node = new DiffRenderable(ui.renderer, { diff: patch, view, width: 100, showLineNumbers: true })
@@ -142,6 +188,34 @@ for (const view of ["split", "unified"] as const) {
   })
 }
 
+test("unified context rows reveal old-side ranges without highlighting additions", async () => {
+  await using ui = await createTestRenderer({ width: 100, height: 12 })
+  const node = new DiffRenderable(ui.renderer, { diff: patch, view: "unified", width: 100, showLineNumbers: true })
+  ui.renderer.root.add(node)
+  const { review, state, choose } = fixture()
+  const old = anchor("a", patch, { side: "old", line: 7 }, { side: "old", line: 9 })!
+  const comment = { ...old, id: "old", body: "old side" }
+  const dispose = createRoot(dispose => {
+    attach(node, review, "a", ui.renderer, selection, () => comment.id)
+    return dispose
+  })
+  try {
+    await ui.renderOnce()
+    state.comments.push(comment)
+    await ui.renderOnce()
+    const gutter = node.getChildren().find(c => c instanceof LineNumberRenderable)!
+    const colors = gutter.getLineColors().gutter
+    for (const row of [0, 1, 3]) expect(colors.get(row)).toEqual(selection())
+    expect(colors.get(2)).not.toEqual(selection())
+    expect(commentBounds(node, comment)).toEqual({ top: 0, bottom: 3 })
+    const dot = ui.captureCharFrame().split("\n")[0].indexOf("●")
+    await ui.mockMouse.click(dot, 0)
+    expect(choose.mock.calls[0][1].id).toBe("old")
+  } finally {
+    dispose()
+  }
+})
+
 test("wrapped rows resolve to the original source line", async () => {
   const ui = await createTestRenderer({ width: 30, height: 12 })
   try {
@@ -153,6 +227,8 @@ test("wrapped rows resolve to the original source line", async () => {
     await ui.renderOnce()
     expect(hit(node, 1, 1)).toEqual({ side: "new", line: 1 })
     expect(hit(node, 1, 3)).toEqual({ side: "new", line: 2 })
+    expect(commentBounds(node, { file: "a", side: "new", line: 1, end: 1, id: "1", body: "", snippet: "" }))
+      .toEqual({ top: 0, bottom: 2 })
   } finally {
     await ui.dispose()
   }

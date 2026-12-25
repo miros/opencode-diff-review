@@ -7,6 +7,49 @@ export type LocatedComment = Comment & { orphaned?: boolean }
 export const isActive = (c: Comment) => c.active !== false
 export const marker = (c: Comment) => isActive(c) ? "●" : "○"
 
+// Single-file mode needs the order before the destination file mounts.
+function commentRows(patch: string, comments: LocatedComment[], split: boolean) {
+  const rows = { old: new Map<number, number>(), new: new Map<number, number>() }
+  for (const c of comments) rows[c.side].set(c.line, c.line)
+  if (!rows.old.size || !rows.new.size) return rows
+  let old = 0, next = 0, left = 0, right = 0
+  for (const line of patch.split("\n")) {
+    const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line)
+    if (header) {
+      old = Number(header[1])
+      next = Number(header[2])
+    }
+    const sign = line[0]
+    // Split replacements share rows until the next context line or hunk.
+    if (!split || (sign !== "-" && sign !== "+")) left = right = Math.max(left, right)
+    if ((sign === "-" || sign === " ") && old) {
+      if (rows.old.has(old)) rows.old.set(old, left)
+      old++
+      left++
+    }
+    if ((sign === "+" || sign === " ") && next) {
+      if (rows.new.has(next)) rows.new.set(next, right)
+      next++
+      right++
+    }
+  }
+  return rows
+}
+
+export function commentTargets(comments: readonly LocatedComment[], files: readonly { file: string; patch?: string }[],
+  order: readonly number[], view: "split" | "unified") {
+  const byFile = Map.groupBy(comments.filter(c => !c.orphaned), c => c.file)
+  return order.flatMap((fileIndex, rank) => {
+    const file = files[fileIndex]
+    const group = byFile.get(file.file)
+    if (!group) return []
+    const rows = commentRows(file.patch ?? "", group, view === "split")
+    const row = (c: Comment) => rows[c.side].get(c.line)!
+    group.sort((a, b) => row(a) - row(b) || (a.side === b.side ? a.end - b.end : a.side === "old" ? -1 : 1))
+    return group.map(comment => ({ comment, rank, fileIndex }))
+  })
+}
+
 export function fileMarkers(comments: readonly Comment[]) {
   const marks = new Map<string, string>()
   for (const c of comments) {

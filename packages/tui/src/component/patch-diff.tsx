@@ -16,11 +16,13 @@ import { useRenderer } from "../context/renderer"
 import { useTheme } from "../context/theme"
 import { batch, createMemo, createSignal, For, onCleanup, Show, splitProps } from "solid-js"
 import { splitAddedPatch, splitPatchHunks, type AddedPatchChunk } from "../util/diff"
-import { attach } from "../review/gutter"
+import { attach, commentBounds } from "../review/gutter"
+import type { Comment } from "../review/model"
 import type { Review } from "../review/controller"
 
 export interface PatchDiffRef {
   readonly hunks: () => readonly (DiffRenderable | BoxRenderable)[]
+  readonly bounds: (comment: Comment) => { top: number; bottom: number } | undefined
 }
 
 // Smaller patches render fine as a single DiffRenderable; only split files large enough to stall the TUI.
@@ -30,6 +32,7 @@ const VIRTUAL_CHUNK_LINES = 128
 type Props = Omit<JSX.IntrinsicElements["diff"], "diff" | "lineNumberBg" | "ref"> & {
   diff: string
   review?: Review
+  focusedComment?: string
   file?: string
   hunkFg: ColorInput
   lineNumberBg: ColorInput
@@ -42,7 +45,7 @@ type Props = Omit<JSX.IntrinsicElements["diff"], "diff" | "lineNumberBg" | "ref"
 export function PatchDiff(props: Props) {
   const renderer = useRenderer()
   const theme = useTheme()
-  const [local, diffProps] = splitProps(props, ["diff", "hunkFg", "lineNumberBg", "ref", "scroll", "gutterPadding", "review", "file"])
+  const [local, diffProps] = splitProps(props, ["diff", "hunkFg", "lineNumberBg", "ref", "scroll", "gutterPadding", "review", "file", "focusedComment"])
   const hunks = createMemo(() => splitPatchHunks(local.diff))
   const chunks = createMemo(() => {
     if (!local.scroll) return
@@ -63,6 +66,17 @@ export function PatchDiff(props: Props) {
   const nodes = new Map<number, DiffRenderable>()
   let virtualRoot: BoxRenderable | undefined
   local.ref?.({
+    bounds(comment) {
+      if (chunks()) {
+        if (!virtualRoot || virtualRoot.isDestroyed) return
+        return { top: virtualRoot.y + comment.line - 1, bottom: virtualRoot.y + comment.end - 1 }
+      }
+      for (const node of nodes.values()) {
+        if (node.isDestroyed) continue
+        const bounds = commentBounds(node, comment)
+        if (bounds) return bounds
+      }
+    },
     hunks: () => {
       if (chunks()) return virtualRoot && !virtualRoot.isDestroyed ? [virtualRoot] : []
       return [...nodes.entries()]
@@ -72,7 +86,8 @@ export function PatchDiff(props: Props) {
     },
   })
   const register = (index: number, node: DiffRenderable) => {
-    if (local.review && local.file) attach(node, local.review, local.file, renderer, () => theme.background.selection)
+    if (local.review && local.file) attach(node, local.review, local.file, renderer,
+      () => theme.background.selection, () => local.focusedComment)
     nodes.set(index, node)
     onCleanup(() => nodes.delete(index))
   }

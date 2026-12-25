@@ -57,8 +57,8 @@ Renames appear as a deletion and an addition.
 
 1. Open `/diff` inside a session. The home screen supports browsing only.
 2. Click a line number or drag along the gutter within one side of a hunk. Enter a comment.
-3. Repeat across files. New comments are active. Click a single-line marker or the comment below the file to edit, toggle or delete it.
-4. Press `c` to manage comments. Use the arrow keys to select a comment, `Space` to toggle it, `Enter` to edit it and `d` to remove it. Editing preserves its status.
+3. Repeat across files. New comments are active. Click a gutter marker to edit, toggle or delete a comment.
+4. Press `c` to manage comments. Use the arrow keys to select a comment, `Enter` to jump to its code, `e` to edit it, `Space` to toggle it and `d` to remove it. Editing preserves its status.
 5. Press `Ctrl+Enter` or click **Add to prompt** to append active comments and their excerpts to the current draft.
 6. Edit the review in the session prompt. Press Enter when you want to send it.
 
@@ -75,7 +75,11 @@ Press `c` to open the comment list, then use these controls:
 - `o` **Remove all orphaned** asks for confirmation before deleting active and inactive comments that have no match in the current diff. Check the diff source first. A comment may still match another source.
 
 The file tree shows `●` for files with active comments and `○` for files with only inactive comments.
-The gutter uses the same markers at the start of each commented range.
+The gutter highlights each commented range and shows the same markers on its first line.
+Click a comment in the review list or below a file header to jump to its code.
+Press `Alt+[` for the previous comment or `Alt+]` for the next. Navigation follows the displayed row order, wraps across files and skips orphaned comments.
+Jumps leave three rows above the first commented line under the file header when scrolling allows.
+The selected range has a stronger highlight until you navigate away.
 If a snippet moves, the viewer follows a unique match on the same side of the file in the current diff.
 Missing or ambiguous matches appear under **Orphaned comments** below the files.
 Active orphaned comments enter the draft with their original locations. Use `c` to manage them when the tree is hidden.
