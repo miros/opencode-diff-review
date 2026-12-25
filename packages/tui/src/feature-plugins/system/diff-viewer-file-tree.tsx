@@ -248,7 +248,7 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
                   <text truncate fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted}>
                     {commentMarker(c)} {truncateFilePath(c.file, Math.max(1, contentWidth() - String(c.line).length - 1))}:{c.line}
                   </text>
-                  <text truncate fg={theme.text.muted}>  {c.body}</text>
+                  <text wrapMode="none" truncate fg={theme.text.muted}>  {c.body.replace(/[\r\n]+/g, " ")}</text>
                 </box>}
               </For>
             </box>
