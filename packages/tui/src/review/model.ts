@@ -5,6 +5,7 @@ export type LocatedComment = Comment & { orphaned?: boolean }
 
 // Older reviews have no active field.
 export const isActive = (c: Comment) => c.active !== false
+export const ACTIVE_MARKER_COLOR = "#FFBF00"
 export const marker = (c: Comment) => isActive(c) ? "●" : "○"
 
 // Single-file mode needs the order before the destination file mounts.

@@ -33,6 +33,44 @@ test("ranges preserve context and exclude the opposite side", () => {
 })
 
 for (const view of ["split", "unified"] as const) {
+  test(`${view} active dots and line numbers are amber while diff signs retain their colors`, async () => {
+    await using ui = await createTestRenderer({ width: 100, height: 12 })
+    const node = new DiffRenderable(ui.renderer, {
+      diff: patch, view, width: 100, showLineNumbers: true, lineNumberFg: "#999999",
+      removedSignColor: "#ee4444", addedSignColor: "#44ee44",
+    })
+    ui.renderer.root.add(node)
+    const { review, state } = fixture()
+    const added = { side: "new", line: 13 } as const
+    state.comments.push(
+      { ...anchor("a", patch, removed, removed)!, id: "1", body: "old" },
+      { ...anchor("a", patch, added, end)!, id: "2", body: "new" },
+    )
+    const dispose = createRoot(dispose => {
+      attach(node, review, "a", ui.renderer, selection)
+      return dispose
+    })
+    const color = (text: string) => ui.captureSpans().lines.flatMap(line => line.spans)
+      .find(span => span.text.trim() === text)?.fg.toInts()
+    try {
+      await ui.renderOnce()
+      expect(color("8●")).toEqual([255, 191, 0, 255])
+      expect(color("13●")).toEqual([255, 191, 0, 255])
+      expect(color("-")).toEqual([238, 68, 68, 255])
+      expect(color("+")).toEqual([68, 238, 68, 255])
+      expect(color("14")).toEqual([153, 153, 153, 255])
+      state.comments[1].active = false
+      await ui.renderOnce()
+      expect(color("13○")).toEqual([153, 153, 153, 255])
+      state.comments.length = 0
+      await ui.renderOnce()
+      expect(color("8")).toEqual([153, 153, 153, 255])
+      expect(color("13")).toEqual([153, 153, 153, 255])
+    } finally {
+      dispose()
+    }
+  })
+
   test(`${view} comment ranges stay highlighted after dragging and restore on removal`, async () => {
     await using ui = await createTestRenderer({ width: 100, height: 12 })
     const node = new DiffRenderable(ui.renderer, { diff: patch, view, width: 100, showLineNumbers: true })

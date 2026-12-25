@@ -4,7 +4,7 @@ import { createSignal, For } from "solid-js"
 import { DialogLayout } from "../ui/dialog"
 import { useTerminalDimensions } from "../util/terminal-dimensions"
 import type { Review } from "./controller"
-import { isActive, label, marker, type LocatedComment } from "./model"
+import { ACTIVE_MARKER_COLOR, isActive, label, marker, type LocatedComment } from "./model"
 
 type Jump = (comment: LocatedComment) => void
 
@@ -68,7 +68,7 @@ function CommentList({ ctx, review, initial, jump }: { ctx: Plugin.Context; revi
           onMouseOver={() => setCursor(start() + i())}
           onMouseUp={event => { if (event.button === 0) goTo(c) }}>
           <text truncate fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted}>
-            {marker(c)} {c.orphaned ? "Orphaned · " : ""}{label(c)}
+            <span style={{ fg: isActive(c) ? ACTIVE_MARKER_COLOR : theme.text.muted }}>{marker(c)}</span> {c.orphaned ? "Orphaned · " : ""}{label(c)}
           </text>
           <text wrapMode="none" truncate fg={theme.text.base}>  {c.body.replace(/[\r\n]+/g, " ")}</text>
         </box>}

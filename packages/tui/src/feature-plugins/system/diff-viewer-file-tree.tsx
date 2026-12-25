@@ -6,7 +6,7 @@ import { truncateFilePath } from "../../ui/file-path"
 import { stringWidth } from "../../util/string-width"
 import { useTheme } from "../../context/theme"
 import type { Review } from "../../review/controller"
-import { fileMarkers, isActive, marker as commentMarker } from "../../review/model"
+import { ACTIVE_MARKER_COLOR, fileMarkers, isActive, marker as commentMarker } from "../../review/model"
 import { tint } from "../../theme/color"
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js"
 import { buildFileTree, flattenFileTree, type FileTreeItem, type FileTreeRow } from "./diff-viewer-file-tree-utils"
@@ -204,7 +204,7 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
                         <box flexDirection="row" height={1}>
                           <text wrapMode="none" flexShrink={0}>
                             <span style={{ fg: rail() }}>{indent()}</span>
-                            <span style={{ fg: comment() === "●" ? theme.text.action.secondary.base : comment() ? theme.text.muted : faint() }}>{marker()}</span>
+                            <span style={{ fg: comment() === "●" ? ACTIVE_MARKER_COLOR : comment() ? theme.text.muted : faint() }}>{marker()}</span>
                           </text>
                           <box flexGrow={1} minWidth={0} marginRight={1}>
                             <text
@@ -246,7 +246,7 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
                   if (event.button === MouseButton.LEFT) void props.review?.manage(c)
                 }}>
                   <text truncate fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted}>
-                    {commentMarker(c)} {truncateFilePath(c.file, Math.max(1, contentWidth() - String(c.line).length - 1))}:{c.line}
+                    <span style={{ fg: isActive(c) ? ACTIVE_MARKER_COLOR : theme.text.muted }}>{commentMarker(c)}</span> {truncateFilePath(c.file, Math.max(1, contentWidth() - String(c.line).length - 1))}:{c.line}
                   </text>
                   <text wrapMode="none" truncate fg={theme.text.muted}>  {c.body.replace(/[\r\n]+/g, " ")}</text>
                 </box>}

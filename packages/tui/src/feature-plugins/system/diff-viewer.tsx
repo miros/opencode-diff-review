@@ -31,7 +31,7 @@ import { useTheme, useThemes } from "../../context/theme"
 import { PatchDiff, type PatchDiffRef } from "../../component/patch-diff"
 import { createReview, type Review } from "../../review/controller"
 import { trackPrompt } from "../../review/editor"
-import { commentTargets, isActive, label, marker, type LocatedComment } from "../../review/model"
+import { ACTIVE_MARKER_COLOR, commentTargets, isActive, label, marker, type LocatedComment } from "../../review/model"
 import { showComments } from "../../review/list"
 import { compare, describe, parseComparison, revisionOptions, type Comparison } from "../../review/git"
 import {
@@ -1230,7 +1230,7 @@ export function DiffViewerContent(props: {
                                   <For each={notes()}>
                                     {(c) => <text fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted} paddingLeft={2}
                                       onMouseUp={event => { if (event.button === MouseButton.LEFT) jumpToComment(c) }}>
-                                      {marker(c)} {label(c)}  {c.body}
+                                      <span style={{ fg: isActive(c) ? ACTIVE_MARKER_COLOR : theme.text.muted }}>{marker(c)}</span> {label(c)}  {c.body}
                                     </text>}
                                   </For>
                                 </box>

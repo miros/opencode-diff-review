@@ -1,8 +1,11 @@
-import type { CliRenderer, CodeRenderable, DiffRenderable, LineNumberRenderable, LineSign, MouseEvent, RGBA } from "@opentui/core"
+import { RGBA, type CliRenderer, type CodeRenderable, type DiffRenderable, type LineNumberRenderable, type LineSign, type MouseEvent } from "@opentui/core"
 import { onCleanup } from "solid-js"
 import { tint } from "../theme/color"
 import type { Review } from "./controller"
-import { anchor, isActive, marker, type Comment, type Point } from "./model"
+import { ACTIVE_MARKER_COLOR, anchor, isActive, marker, type Comment, type Point } from "./model"
+
+const amber = RGBA.fromHex(ACTIVE_MARKER_COLOR)
+const transparent = RGBA.fromInts(0, 0, 0, 0)
 
 function gutters(node: DiffRenderable) {
   return node.getChildren().filter((child): child is LineNumberRenderable => "getLineNumbers" in child)
@@ -51,6 +54,30 @@ function sideOf(node: DiffRenderable, gutter: LineNumberRenderable, row: number,
 function markerColumn(gutter: LineNumberRenderable, code: CodeRenderable) {
   const layout = gutter.getGutterLayout()
   return code.x - layout.paddingRight - Math.max(2, layout.minAfterWidth)
+}
+
+function paintMarkers(gutter: LineNumberRenderable, starts: Map<number, Comment>) {
+  const cells = gutter.getChildren().find(child => "getLineSigns" in child)
+  const code = gutter.getChildren().find((child): child is CodeRenderable => "lineInfo" in child)
+  if (!cells || !code || !starts.size) return
+  const previous = cells.renderAfter
+  // OpenTUI shares a foreground across the entire sign. Leave the trailing +/- cell untouched.
+  cells.renderAfter = function (buffer, delta) {
+    previous?.call(this, buffer, delta)
+    const x = markerColumn(gutter, code)
+    const sources = code.lineInfo.lineSources
+    const numbers = gutter.getLineNumbers()
+    const muted = gutter.fg
+    for (const [row, comment] of starts) {
+      const offset = sources.indexOf(row)
+      const line = numbers.get(row)
+      if (offset < 0 || line === undefined) continue
+      const digits = String(line)
+      buffer.drawText(digits + marker(comment), x - digits.length, code.y + offset,
+        isActive(comment) ? amber : muted, transparent)
+    }
+  }
+  return () => { if (!cells.isDestroyed) cells.renderAfter = previous }
 }
 
 function gutterHit(node: DiffRenderable, x: number, y: number) {
@@ -189,7 +216,9 @@ export function attach(node: DiffRenderable, review: Review, file: string, rende
         marked.set(row, { ...sign, after: `${marker(c)}${sign?.after?.trim() || " "}` })
       }
       gutter.setLineSigns(marked)
+      const restorePaint = paintMarkers(gutter, starts)
       restore.set(gutter, () => {
+        restorePaint?.()
         if (gutter.isDestroyed || numbers !== gutter.getLineNumbers()) return
         markers.delete(numbers)
         gutter.setLineSigns(signs)
