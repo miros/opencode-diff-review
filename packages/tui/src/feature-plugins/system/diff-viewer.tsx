@@ -1094,6 +1094,7 @@ export function DiffViewerContent(props: {
                   <For each={visiblePatchFiles()}>
                     {(entry, index) => {
                       const reviewed = () => reviewedFileNames().has(entry.file.file)
+                      const notes = createMemo(() => comments().filter(c => !c.orphaned && c.file === entry.file.file))
                       const background = () =>
                         reviewed() ? theme.background.raised.high : theme.diff.background.context
                       const image = () => isDiffImageFile(entry.file.file)
@@ -1162,6 +1163,14 @@ export function DiffViewerContent(props: {
                               </Show>
                             </box>
                             <Show when={!reviewed()}>
+                              <Show when={notes().length > 0}>
+                                <box paddingBottom={1}>
+                                  <For each={notes()}>
+                                    {(c) => <text fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted} paddingLeft={2}
+                                      onMouseUp={() => void props.review?.manage(c)}>{marker(c)} {label(c)}  {c.body}</text>}
+                                  </For>
+                                </box>
+                              </Show>
                               <Switch
                                 fallback={
                                   <box
@@ -1224,10 +1233,6 @@ export function DiffViewerContent(props: {
                                   )}
                                 </Match>
                               </Switch>
-                              <For each={comments().filter(c => !c.orphaned && c.file === entry.file.file)}>
-                                {(c) => <text fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted} paddingLeft={2}
-                                  onMouseUp={() => void props.review?.manage(c)}>{marker(c)} {label(c)}  {c.body}</text>}
-                              </For>
                             </Show>
                           </box>
                         </box>
