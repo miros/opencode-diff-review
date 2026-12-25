@@ -33,6 +33,7 @@ import { PatchDiff, patchAnchors, type PatchDiffRef } from "../../component/patc
 import type { ScreenLine } from "../../review/gutter"
 import { createReview, type Review } from "../../review/controller"
 import { trackPrompt } from "../../review/editor"
+import { openZedDiff } from "../../review/zed"
 import { ACTIVE_MARKER_COLOR, commentTargets, isActive, lineRange, marker, type LocatedComment } from "../../review/model"
 import { showComments } from "../../review/list"
 import { compare, describe, parseComparison, revisionOptions, type Comparison } from "../../review/git"
@@ -266,6 +267,7 @@ function DiffViewer(props: {
   }
   return (
     <DiffViewerContent
+      directory={location().directory}
       review={review()}
       contextLines={contextLines()}
       onContextChange={setContextLines}
@@ -393,6 +395,7 @@ function DiffBaseDialog(props: {
 
 
 export function DiffViewerContent(props: {
+  directory: string
   review?: Review
   contextLines: number
   onContextChange: (lines: number) => void
@@ -808,6 +811,18 @@ export function DiffViewerContent(props: {
     { bind: "-", title: "Decrease diff context", run: decreaseContext },
     { bind: "0", title: "Reset diff context", run: () => changeContext(DEFAULT_CONTEXT_LINES) },
     { bind: "c", title: "Review comments", enabled: () => !!props.review, run: openComments },
+    {
+      bind: "z",
+      title: "Open Git diff in Zed",
+      enabled: () => process.platform === "darwin",
+      run: async () => {
+        try {
+          await openZedDiff(props.directory)
+        } catch (error) {
+          props.context.ui.toast.show({ title: "Zed", variant: "error", message: error instanceof Error ? error.message : String(error) })
+        }
+      },
+    },
     { bind: "alt+[", title: "Previous comment", enabled: () => targets().length > 0, run: () => jumpRelativeComment(-1) },
     { bind: "alt+]", title: "Next comment", enabled: () => targets().length > 0, run: () => jumpRelativeComment(1) },
     { bind: "ctrl+return", title: "Add review to prompt", enabled: () => !!props.review, run: () => void props.review?.submit() },
@@ -1534,6 +1549,7 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean;
         { shortcut: shortcut("diff.next_hunk", "diff.previous_hunk"), label: "Next / previous change" },
         { shortcut: () => "alt+[ / alt+]", label: "Previous / next comment" },
         { shortcut: () => "c", label: "Review comments" },
+        ...(process.platform === "darwin" ? [{ shortcut: () => "z", label: "Open Git diff in Zed" }] : []),
         { shortcut: () => "right-click", label: "File menu (heading or tree)" },
       ],
     },

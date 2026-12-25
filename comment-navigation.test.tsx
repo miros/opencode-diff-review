@@ -8,6 +8,7 @@ import * as themes from "./packages/tui/src/context/theme"
 import { DiffViewerContent, type DiffFile } from "./packages/tui/src/feature-plugins/system/diff-viewer"
 import type { Review } from "./packages/tui/src/review/controller"
 import { commentTargets } from "./packages/tui/src/review/model"
+import * as zed from "./packages/tui/src/review/zed"
 
 test("mixed comments follow displayed rows, with the old side first on split ties", () => {
   const files = [{ file: "a", patch: "@@ -50,3 +10,3 @@\n-old1\n-old2\n+new1\n+new2\n same\n@@ -90 +40 @@\n-old3\n+new3\n" }]
@@ -58,7 +59,7 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
       const [lines, setLines] = createSignal(12)
       const patches = createMemo(() => getFiles?.(lines()) ?? files.map(file => ({ ...file, context: lines() })))
       return <PluginContextProvider value={ctx}>
-        <DiffViewerContent context={ctx} files={patches()} review={review} preferences={{ single, tree: false }}
+        <DiffViewerContent directory="/work/my project" context={ctx} files={patches()} review={review} preferences={{ single, tree: false }}
           contextLines={lines()} onContextChange={setLines}
           mode="working" sources={["working"]} onClose={() => {}} onSwitchSource={() => {}} />
       </PluginContextProvider>
@@ -73,6 +74,18 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
       style.destroy()
     } }
 }
+
+test("z opens the current project in Zed's Git diff view", async () => {
+  const view = await renderReview(false)
+  const open = spyOn(zed, "openZedDiff").mockResolvedValue(undefined)
+  try {
+    await view.run("z")
+    expect(open).toHaveBeenCalledWith("/work/my project")
+  } finally {
+    open.mockRestore()
+    view.dispose()
+  }
+})
 
 function modified(name: string, context: number): DiffFile {
   const range = `${50 - context},${2 * context + 1}`
