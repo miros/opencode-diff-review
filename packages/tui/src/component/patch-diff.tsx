@@ -16,13 +16,20 @@ import { useRenderer } from "../context/renderer"
 import { useTheme } from "../context/theme"
 import { batch, createMemo, createSignal, For, onCleanup, Show, splitProps } from "solid-js"
 import { splitAddedPatch, splitPatchHunks, type AddedPatchChunk } from "../util/diff"
-import { attach, commentBounds } from "../review/gutter"
-import type { Comment } from "../review/model"
+import { attach, commentBounds, contextAnchors, type ScreenLine } from "../review/gutter"
+import type { Point } from "../review/model"
 import type { Review } from "../review/controller"
 
 export interface PatchDiffRef {
   readonly hunks: () => readonly (DiffRenderable | BoxRenderable)[]
-  readonly bounds: (comment: Comment) => { top: number; bottom: number } | undefined
+  readonly bounds: (range: Point & { end: number }) => { top: number; bottom: number } | undefined
+}
+
+export function patchAnchors(node: DiffRenderable | BoxRenderable, center: number): ScreenLine[] {
+  if ("diff" in node) return contextAnchors(node, center)
+  // Virtual added files render one source line per row, including offscreen placeholders.
+  const y = Math.max(node.y, Math.min(center, node.y + node.height - 1))
+  return [{ side: "new", line: y - node.y + 1, y }]
 }
 
 // Smaller patches render fine as a single DiffRenderable; only split files large enough to stall the TUI.

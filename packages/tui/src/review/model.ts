@@ -105,8 +105,12 @@ export function anchor(file: string, patch: string, a: Point, b: Point): Anchor 
   return { file, side: a.side, line, end, snippet: lines.join("\n") }
 }
 
+export function lineRange(c: Anchor) {
+  return c.end === c.line ? String(c.line) : `${c.line}-${c.end}`
+}
+
 export function label(c: Anchor) {
-  return `${c.file}:${c.line}${c.end === c.line ? "" : `-${c.end}`} (${c.side})`
+  return `${c.file}:${lineRange(c)} (${c.side})`
 }
 
 export function prompt(comments: readonly LocatedComment[]) {

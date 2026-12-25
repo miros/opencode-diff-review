@@ -3,8 +3,9 @@ import { PluginContextProvider, type Plugin } from "@opencode/plugin/tui"
 import type { KeymapCommand } from "@opencode/plugin/tui/context"
 import { RGBA, SyntaxStyle } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
+import { createMemo, createSignal } from "solid-js"
 import * as themes from "./packages/tui/src/context/theme"
-import { DiffViewerContent } from "./packages/tui/src/feature-plugins/system/diff-viewer"
+import { DiffViewerContent, type DiffFile } from "./packages/tui/src/feature-plugins/system/diff-viewer"
 import type { Review } from "./packages/tui/src/review/controller"
 import { commentTargets } from "./packages/tui/src/review/model"
 
@@ -23,8 +24,7 @@ function file(file: string, additions: number) {
   return { file, additions, deletions: 0, status: "added" as const, patch: `@@ -0,0 +1,${additions} @@\n${lines.join("\n")}\n` }
 }
 
-for (const single of [false, true]) {
-  test(`${single ? "single" : "all"} file navigation wraps, skips orphans and reveals offscreen comments`, async () => {
+async function renderReview(single: boolean, getFiles?: (context: number) => DiffFile[], width = 80) {
     const files = [file("a.txt", 60), file("b.txt", 3100)]
     const comments = [
       { file: "b.txt", line: 2800, active: false },
@@ -55,15 +55,126 @@ for (const single of [false, true]) {
           for (const command of factory().commands) commands.set(String(command.bind ?? command.id), command)
         } },
       } as unknown as Plugin.Context
+      const [lines, setLines] = createSignal(12)
+      const patches = createMemo(() => getFiles?.(lines()) ?? files.map(file => ({ ...file, context: lines() })))
       return <PluginContextProvider value={ctx}>
-        <DiffViewerContent context={ctx} files={files} review={review} preferences={{ single, tree: false }}
+        <DiffViewerContent context={ctx} files={patches()} review={review} preferences={{ single, tree: false }}
+          contextLines={lines()} onContextChange={setLines}
           mode="working" sources={["working"]} onClose={() => {}} onSwitchSource={() => {}} />
       </PluginContextProvider>
-    }, { width: 80, height: 24 })
-    const run = async (key: string) => {
+    }, { width, height: 24 })
+    const run = async (key: string, frames = 4) => {
       commands.get(key)!.run()
-      for (let i = 0; i < 4; i++) await ui.renderOnce()
+      for (let i = 0; i < frames; i++) await ui.renderOnce()
     }
+    return { ui, run, dispose() {
+      syntax.mockRestore()
+      ui.renderer.destroy()
+      style.destroy()
+    } }
+}
+
+function modified(name: string, context: number): DiffFile {
+  const range = `${50 - context},${2 * context + 1}`
+  const rows = Array.from({ length: 2 * context + 1 }, (_, i) => {
+    const line = 50 - context + i
+    return line === 50 ? `-${name} before\n+${name} after` : ` ${name} line ${line}`
+  })
+  return { file: name, status: "modified", additions: 1, deletions: 1,
+    patch: `@@ -${range} +${range} @@\n${rows.join("\n")}\n` }
+}
+
+for (const width of [80, 120]) {
+  test(`${width < 100 ? "unified" : "split"} context changes keep the center line or nearest change in place`, async () => {
+    const { ui, run, dispose } = await renderReview(false, lines => [
+      file("base.txt", 30), modified("first.txt", lines), modified("second.txt", lines), file("third.txt", 60),
+    ], width)
+    const row = (text: string) => ui.captureCharFrame().split("\n").findIndex(line => line.includes(text))
+    try {
+      await ui.renderOnce()
+      await run("diff.next_file")
+      await run("diff.next_file")
+      const original = row("second.txt line 46")
+      expect(original).toBeGreaterThan(0)
+      await run("+", 1)
+      expect(row("second.txt line 46")).toBe(original)
+      await ui.renderOnce()
+      expect(row("second.txt line 46")).toBe(original)
+      await run("0")
+      expect(row("second.txt line 46")).toBe(original)
+      const change = row("second.txt after")
+      expect(change).toBeGreaterThan(0)
+      for (let i = 0; i < 3; i++) await run("-")
+      expect(row("second.txt line 46")).toBe(-1)
+      expect(row("second.txt after")).toBe(change)
+      await run("0")
+      expect(row("second.txt after")).toBe(change)
+    } finally {
+      dispose()
+    }
+  })
+}
+
+test("hovering a file header comment highlights the full row", async () => {
+  const { ui, dispose } = await renderReview(true)
+  try {
+    await ui.renderOnce()
+    const rows = ui.captureCharFrame().split("\n")
+    const y = rows.findIndex(row => row.includes("note 20"))
+    const background = () => ui.captureSpans().lines[y].spans.find(span => span.text.includes("note 20"))!.bg
+    const initial = background()
+    await ui.mockMouse.moveTo(70, y)
+    await ui.renderOnce()
+    expect(background()).not.toEqual(initial)
+    const highlighted = background()
+    const cells = ui.captureSpans().lines[y].spans.flatMap(span => Array(span.width).fill(span.bg))
+    expect(cells[70]).toEqual(highlighted)
+    await ui.mockMouse.moveTo(0, 0)
+    await ui.renderOnce()
+    expect(background()).toEqual(initial)
+  } finally {
+    dispose()
+  }
+})
+
+test("context shortcuts and buttons adjust by four lines down to zero and preserve reviewed marks", async () => {
+  const { ui, run, dispose } = await renderReview(true)
+  try {
+    await ui.renderOnce()
+    await run("diff.mark_reviewed")
+    const click = async (button: string, expected: number) => {
+      const rows = ui.captureCharFrame().split("\n")
+      const y = rows.findIndex(row => row.includes("Context:"))
+      await ui.mockMouse.click(rows[y].lastIndexOf(button), y)
+      await ui.renderOnce()
+      expect(ui.captureCharFrame()).toContain(`Context: − ${expected} +`)
+      expect(ui.captureCharFrame()).toContain("1/2")
+    }
+    await click("+", 16)
+    await run("+")
+    expect(ui.captureCharFrame()).toContain("Context: − 20 +")
+    await run("-")
+    expect(ui.captureCharFrame()).toContain("Context: − 16 +")
+    for (const lines of [12, 8, 4, 0, 0]) await click("−", lines)
+    await run("-")
+    expect(ui.captureCharFrame()).toContain("Context: − 0 +")
+    await run("shift+=")
+    expect(ui.captureCharFrame()).toContain("Context: − 4 +")
+    await run("=")
+    expect(ui.captureCharFrame()).toContain("Context: − 8 +")
+    await run("0")
+    expect(ui.captureCharFrame()).toContain("Context: − 12 +")
+    await click("+", 16)
+    await run("0")
+    expect(ui.captureCharFrame()).toContain("Context: − 12 +")
+  } finally {
+    dispose()
+  }
+})
+
+for (const single of [false, true]) {
+  test(`${single ? "single" : "all"} file navigation wraps, skips orphans and reveals offscreen comments`, async () => {
+    const { ui, run, dispose } = await renderReview(single)
     const checkPosition = (line: string) => {
       const rows = ui.captureCharFrame().split("\n")
       const header = rows.findIndex(text => text.includes("+60") || text.includes("+3100"))
@@ -79,6 +190,8 @@ for (const single of [false, true]) {
       await ui.renderOnce()
       const lines = ui.captureCharFrame().split("\n")
       const y = lines.findIndex(line => line.includes("note 20"))
+      expect(lines[y]).toContain("20-21: note 20")
+      expect(lines[y]).not.toContain("a.txt")
       await ui.mockMouse.click(lines[y].indexOf("note 20"), y)
       for (let i = 0; i < 4; i++) await ui.renderOnce()
       checkPosition("a.txt line 20")
@@ -100,9 +213,7 @@ for (const single of [false, true]) {
       }
       expect(ui.captureCharFrame()).toContain("1/2")
     } finally {
-      syntax.mockRestore()
-      ui.renderer.destroy()
-      style.destroy()
+      dispose()
     }
   })
 }

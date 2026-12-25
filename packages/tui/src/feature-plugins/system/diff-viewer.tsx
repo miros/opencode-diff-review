@@ -7,6 +7,7 @@ import {
   MouseButton,
   TextAttributes,
   type BoxRenderable,
+  type DiffRenderable,
   type RGBA,
   type MouseEvent,
   type ScrollBoxRenderable,
@@ -14,7 +15,7 @@ import {
 import { filetype } from "../../util/filetype"
 import { useRenderer } from "../../context/renderer"
 import { useTerminalDimensions } from "../../util/terminal-dimensions"
-import { createEffect, createMemo, createResource, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js"
 import { DiffViewerFileTree } from "./diff-viewer-file-tree"
 import { DiffFileMenu } from "./diff-viewer-file-menu"
 import { DiffViewerImage, isDiffImageFile } from "./diff-viewer-image"
@@ -28,10 +29,11 @@ import { createDebouncedSignal } from "../../util/signal"
 import { type DiffPreferences, type DiffSource, useConfig } from "../../config"
 import { locationKey } from "../../context/data"
 import { useTheme, useThemes } from "../../context/theme"
-import { PatchDiff, type PatchDiffRef } from "../../component/patch-diff"
+import { PatchDiff, patchAnchors, type PatchDiffRef } from "../../component/patch-diff"
+import type { ScreenLine } from "../../review/gutter"
 import { createReview, type Review } from "../../review/controller"
 import { trackPrompt } from "../../review/editor"
-import { ACTIVE_MARKER_COLOR, commentTargets, isActive, label, marker, type LocatedComment } from "../../review/model"
+import { ACTIVE_MARKER_COLOR, commentTargets, isActive, lineRange, marker, type LocatedComment } from "../../review/model"
 import { showComments } from "../../review/list"
 import { compare, describe, parseComparison, revisionOptions, type Comparison } from "../../review/git"
 import {
@@ -56,7 +58,8 @@ const FULL_INSET = 2
 // panel, an equal split at the host's split threshold. Narrower full screens use the compact panel layout.
 const FULL_LAYOUT_MIN_WIDTH = AUTO_TREE_MIN_WIDTH + FULL_INSET * 2 + Math.floor(SESSION_PANEL_SPLIT_MIN_WIDTH / 2)
 const FILE_HEADER_HEIGHT = 2
-const VCS_DIFF_CONTEXT_LINES = 12
+const DEFAULT_CONTEXT_LINES = 12
+const CONTEXT_STEP = 4
 type DiffMode = DiffSource
 type DiffView = "split" | "unified"
 type SelectedHunk = { readonly fileIndex: number; readonly hunkIndex: number; readonly scrollTop: number }
@@ -190,16 +193,18 @@ function DiffViewer(props: {
       selected: needsBase(vcs) ? selectedBase() : undefined,
     }
   })
-  const [diff, { refetch }] = createResource(diffInput, async (input) => {
+  const [contextLines, setContextLines] = createSignal(DEFAULT_CONTEXT_LINES)
+  const [diff, { refetch }] = createResource(() => ({ input: diffInput(), context: contextLines() }), async ({ input, context }) => {
     if (input.mode === "revision") {
-      const files = await compare(input.location.directory, input.request, VCS_DIFF_CONTEXT_LINES)
-      return { base: null, files }
+      const files = await compare(input.location.directory, input.request, context)
+      return { input, base: null, files }
     }
     if (input.mode === "turn") {
       return {
+        input,
         base: null,
         files: normalizeDiffs(
-          await props.context.client.session.diff({ sessionID: input.sessionID, context: VCS_DIFF_CONTEXT_LINES }),
+          await props.context.client.session.diff({ sessionID: input.sessionID, context }),
         ),
       }
     }
@@ -209,15 +214,15 @@ function DiffViewer(props: {
         ? { name: input.selected, ref: input.selected }
         : (await loadBase(input.location, input.key)).data
     if (input !== diffInput() || (input.mode === "committed" && !base)) {
-      return { base: null, files: [] }
+      return { input, base: null, files: [] }
     }
     const result = await props.context.client.vcs.diff({
       location: input.location,
       mode: input.mode,
       ...(base ? { base: base.ref } : {}),
-      context: VCS_DIFF_CONTEXT_LINES,
+      context,
     })
-    return { base, files: normalizeDiffs(result.data ?? []) }
+    return { input, base, files: normalizeDiffs(result.data ?? []) }
   })
   // Each completed turn replaces the last one.
   createEffect((previous) => {
@@ -231,7 +236,12 @@ function DiffViewer(props: {
     const ref = selectedBase()
     return ref ? { name: ref, ref } : reportedBases().get(baseKey())
   }
-  const result = () => (diff.error || diff.loading ? undefined : diff())
+  const result = () => {
+    if (diff.error) return
+    const current = diff()
+    if (diff.loading && current?.input !== diffInput()) return
+    return current
+  }
   const unavailable = () => !query() && mode() === "committed" && !!result() && !result()?.base
   const review = createMemo(() => {
     const id = sessionID()
@@ -257,9 +267,11 @@ function DiffViewer(props: {
   return (
     <DiffViewerContent
       review={review()}
+      contextLines={contextLines()}
+      onContextChange={setContextLines}
       context={props.context}
       files={result()?.files ?? []}
-      loading={diff.loading}
+      loading={diff.loading && !result()}
       error={diff.error}
       mode={mode()}
       comparison={query()}
@@ -382,6 +394,8 @@ function DiffBaseDialog(props: {
 
 export function DiffViewerContent(props: {
   review?: Review
+  contextLines: number
+  onContextChange: (lines: number) => void
   context: Plugin.Context
   files: readonly DiffFile[]
   loading?: boolean
@@ -407,7 +421,7 @@ export function DiffViewerContent(props: {
   const dialog = props.context.ui.dialog
   const theme = useTheme()
   const currentSyntax = useThemes().currentSyntax
-  const files = () => props.files
+  const files = createMemo(() => props.files)
   const comments = createMemo(() => props.review?.comments() ?? [])
   const active = createMemo(() => comments().filter(isActive).length)
   const openComments = () => { if (props.review) showComments(props.context, props.review, jumpToComment, focusedComment()) }
@@ -455,16 +469,29 @@ export function DiffViewerContent(props: {
   const [selectedHunk, setSelectedHunk] = createSignal<SelectedHunk | undefined>()
   const [pendingPatchScrollFileIndex, setPendingPatchScrollFileIndex] = createSignal<number | undefined>()
 
-  createEffect(() => {
+  let pendingAlignment: (() => void) | undefined
+  let retainedChange: { index: number; line: ScreenLine; scrollTop: number } | undefined
+  let previousContext = props.contextLines
+  createEffect(on(files, (current, prior) => {
+    const changedContext = previousContext !== props.contextLines
+    previousContext = props.contextLines
+    setSelectedHunk(undefined)
+    const sameFiles = changedContext && prior?.length === current.length && prior.every((file, i) => file.file === current[i].file)
+    const align = pendingAlignment
+    pendingAlignment = undefined
+    if (sameFiles) {
+      if (align) scroll?.afterLayout(align)
+      return
+    }
+    retainedChange = undefined
     setExpandedFileNodes(allExpandedFileTreeDirectories(fileTree()))
     setSelectedFileIndex(undefined)
-    setSelectedHunk(undefined)
     setReviewedFileNames(new Set<string>())
     setRevealedReviewed(new Set<string>())
     setFocusedComment(undefined)
     setExhaustedFileIndex(undefined)
     setFileMenu(undefined)
-  })
+  }))
 
   const clearPatchSelection = () => {
     setFocusedComment(undefined)
@@ -730,7 +757,56 @@ export function DiffViewerContent(props: {
     props.onClose()
   }
 
+  const captureAlignment = () => {
+    if (!scroll || scroll.isDestroyed) return
+    const pane = scroll
+    const center = pane.viewport.y + Math.floor(pane.viewport.height / 2)
+    let closest: { index: number; node: DiffRenderable | BoxRenderable } | undefined
+    let distance = Infinity
+    for (const [index, patch] of patchDiffByFileIndex) {
+      for (const node of patch.hunks()) {
+        const gap = Math.max(node.y - center, center - (node.y + node.height - 1), 0)
+        if (gap >= distance) continue
+        if (node.y >= pane.viewport.y + pane.viewport.height || node.y + node.height <= pane.viewport.y) continue
+        closest = { index, node }
+        distance = gap
+      }
+    }
+    if (closest === undefined) return
+    // At zero context the center can fall between files. Keep the last change until the user scrolls.
+    const retained = retainedChange?.scrollTop === pane.scrollTop ? retainedChange : undefined
+    retainedChange = undefined
+    const index = retained?.index ?? closest.index
+    const anchors = retained ? [retained.line] : patchAnchors(closest.node, center)
+    return () => {
+      if (pane.isDestroyed || scroll !== pane) return
+      const patch = patchDiffByFileIndex.get(index)
+      if (!patch) return
+      for (const anchor of anchors) {
+        const bounds = patch.bounds({ ...anchor, end: anchor.line })
+        if (!bounds) continue
+        pane.scrollBy(bounds.top - anchor.y)
+        if (retained || anchor !== anchors[0]) retainedChange = { index, line: anchor, scrollTop: pane.scrollTop }
+        return
+      }
+    }
+  }
+  const changeContext = (lines: number) => {
+    if (lines === props.contextLines) return
+    pendingAlignment = captureAlignment()
+    props.onContextChange(lines)
+  }
+  const increaseContext = () => changeContext(props.contextLines + CONTEXT_STEP)
+  const decreaseContext = () => {
+    if (props.contextLines > 0) changeContext(props.contextLines - CONTEXT_STEP)
+  }
+
   const commands: KeymapCommand[] = [
+    { bind: "+", title: "Increase diff context", run: increaseContext },
+    { bind: "=", title: "Increase diff context", run: increaseContext },
+    { bind: "shift+=", title: "Increase diff context", run: increaseContext },
+    { bind: "-", title: "Decrease diff context", run: decreaseContext },
+    { bind: "0", title: "Reset diff context", run: () => changeContext(DEFAULT_CONTEXT_LINES) },
     { bind: "c", title: "Review comments", enabled: () => !!props.review, run: openComments },
     { bind: "alt+[", title: "Previous comment", enabled: () => targets().length > 0, run: () => jumpRelativeComment(-1) },
     { bind: "alt+]", title: "Next comment", enabled: () => targets().length > 0, run: () => jumpRelativeComment(1) },
@@ -1228,10 +1304,23 @@ export function DiffViewerContent(props: {
                               <Show when={notes().length > 0}>
                                 <box paddingBottom={1}>
                                   <For each={notes()}>
-                                    {(c) => <text fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted} paddingLeft={2}
-                                      onMouseUp={event => { if (event.button === MouseButton.LEFT) jumpToComment(c) }}>
-                                      <span style={{ fg: isActive(c) ? ACTIVE_MARKER_COLOR : theme.text.muted }}>{marker(c)}</span> {label(c)}  {c.body}
-                                    </text>}
+                                    {(c) => {
+                                      const [hovered, setHovered] = createSignal(false)
+                                      return (
+                                        <box
+                                          width="100%"
+                                          backgroundColor={hovered() ? theme.background.selection : background()}
+                                          paddingLeft={2}
+                                          onMouseOver={() => setHovered(true)}
+                                          onMouseOut={() => setHovered(false)}
+                                          onMouseUp={event => { if (event.button === MouseButton.LEFT) jumpToComment(c) }}
+                                        >
+                                          <text fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted}>
+                                            <span style={{ fg: isActive(c) ? ACTIVE_MARKER_COLOR : theme.text.muted }}>{marker(c)}</span> {lineRange(c)}: {c.body}
+                                          </text>
+                                        </box>
+                                      )
+                                    }}
                                   </For>
                                 </box>
                               </Show>
@@ -1310,16 +1399,33 @@ export function DiffViewerContent(props: {
           </Match>
         </Switch>
       </box>
-      <Show when={props.review}>
-        {(review) => <box height={1} flexShrink={0} flexDirection="row" paddingLeft={2} gap={2}>
-          <text fg={theme.text.action.secondary.base} onMouseUp={openComments}>
-            c comments ({active()} active, {comments().length - active()} inactive)
-          </text>
-          <Show when={active() > 0} fallback={<text fg={theme.text.muted}>Click or drag line numbers</text>}>
-            <text fg={theme.text.action.secondary.base} onMouseUp={() => void review().submit()}>ctrl+enter add to prompt</text>
+      <box height={1} flexShrink={0} flexDirection="row" paddingLeft={2} paddingRight={1} gap={2}>
+        <box flexGrow={1} minWidth={0} flexDirection="row" gap={2} overflow="hidden">
+          <Show when={props.review}>
+            {(review) => <>
+              <text fg={theme.text.action.secondary.base} onMouseUp={openComments} wrapMode="none" truncate>
+                c comments ({active()} active, {comments().length - active()} inactive)
+              </text>
+              <Show when={active() > 0} fallback={<text fg={theme.text.muted} wrapMode="none" truncate>Click or drag line numbers</text>}>
+                <text fg={theme.text.action.secondary.base} wrapMode="none" truncate onMouseUp={() => void review().submit()}>
+                  ctrl+enter add to prompt
+                </text>
+              </Show>
+            </>}
           </Show>
-        </box>}
-      </Show>
+        </box>
+        <box flexDirection="row" flexShrink={0}>
+          <text fg={theme.text.muted}>Context:</text>
+          <text fg={props.contextLines > 0 ? theme.text.action.secondary.base : theme.text.action.primary.disabled}
+            onMouseUp={event => {
+              if (event.button === MouseButton.LEFT) decreaseContext()
+            }}>{" − "}</text>
+          <text fg={theme.text.base}>{props.contextLines}</text>
+          <text fg={theme.text.action.secondary.base} onMouseUp={event => {
+            if (event.button === MouseButton.LEFT) increaseContext()
+          }}>{" + "}</text>
+        </box>
+      </box>
       <Show when={compact()}>
         {/* Docked, the footer sits on the terminal background, eased in by a half-cell like the prompt. */}
         <box id="diff-footer" flexShrink={0} backgroundColor={theme.background.base}>
@@ -1427,7 +1533,7 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean;
         },
         { shortcut: shortcut("diff.next_hunk", "diff.previous_hunk"), label: "Next / previous change" },
         { shortcut: () => "alt+[ / alt+]", label: "Previous / next comment" },
-        { shortcut: () => "c", label: "Review comments (Enter to jump, e to edit)" },
+        { shortcut: () => "c", label: "Review comments" },
         { shortcut: () => "right-click", label: "File menu (heading or tree)" },
       ],
     },
@@ -1444,6 +1550,8 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean;
       title: "View",
       rows: [
         { shortcut: shortcut("diff.toggle_view"), label: "Split / unified" },
+        { shortcut: () => "+ or = / -", label: `Increase / decrease context by ${CONTEXT_STEP} lines` },
+        { shortcut: () => "0", label: `Reset context to ${DEFAULT_CONTEXT_LINES} lines` },
         { shortcut: shortcut("diff.single_patch"), label: "All files / single file" },
         ...(props.tree ? [{ shortcut: shortcut("diff.toggle_file_tree"), label: "Show / hide file tree" }] : []),
         ...(props.tree ? [{ shortcut: () => "drag divider", label: "Resize tree; double-click to reset" }] : []),

@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { MouseButton, TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "../../context/renderer"
-import { EmptyBorder } from "../../ui/border"
 import { truncateFilePath } from "../../ui/file-path"
 import { stringWidth } from "../../util/string-width"
 import { useTheme } from "../../context/theme"
@@ -298,12 +297,9 @@ function TreeDivider(props: Pick<DiffViewerFileTreeProps, "width" | "onResize" |
       position="absolute"
       right={0}
       top={0}
-      width={2}
+      width={1}
       height="100%"
-      border={["right"]}
-      customBorderChars={{ ...EmptyBorder, vertical: "┃" }}
       backgroundColor={hovered() || dragging() ? theme.background.raised.high : undefined}
-      borderColor={hovered() || dragging() ? theme.text.action.secondary.hovered : theme.text.muted}
       onMouseOver={() => setHovered(true)}
       onMouseOut={() => setHovered(false)}
       onMouseDown={event => {

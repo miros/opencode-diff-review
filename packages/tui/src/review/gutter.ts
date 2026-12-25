@@ -27,7 +27,35 @@ function* sourceRows(node: DiffRenderable, gutter: LineNumberRenderable, signs =
   }
 }
 
-export function commentBounds(node: DiffRenderable, comment: Comment) {
+export type ScreenLine = Point & { y: number }
+
+export function contextAnchors(node: DiffRenderable, center: number) {
+  let nearest: ScreenLine | undefined
+  let change: ScreenLine | undefined
+  for (const gutter of gutters(node)) {
+    const code = gutter.getChildren().find((child): child is CodeRenderable => "lineInfo" in child)
+    if (!code) continue
+    const signs = gutter.getLineSigns()
+    const rows = code.lineInfo.lineSources
+    let offset = 0
+    for (const source of sourceRows(node, gutter, signs)) {
+      while (offset < rows.length && rows[offset] < source.row) offset++
+      if (rows[offset] !== source.row) continue
+      const side = source.new === undefined ? "old" : "new"
+      const line = source[side]
+      if (line === undefined) continue
+      const y = code.y + offset
+      const distance = Math.abs(y - center)
+      if (!nearest || distance < Math.abs(nearest.y - center)) nearest = { side, line, y }
+      if (signs.get(source.row)?.after?.trim() && (!change || distance < Math.abs(change.y - center))) {
+        change = { side, line, y }
+      }
+    }
+  }
+  return [nearest, change].filter((point): point is ScreenLine => !!point)
+}
+
+export function commentBounds<T extends Point & { end: number }>(node: DiffRenderable, comment: T) {
   for (const gutter of gutters(node)) {
     const code = gutter.getChildren().find((child): child is CodeRenderable => "lineInfo" in child)
     if (!code) continue
