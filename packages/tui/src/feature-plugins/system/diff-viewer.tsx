@@ -1685,7 +1685,6 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean;
         { shortcut: () => "c", label: "Review comments" },
         { shortcut: () => "z", label: "Open file in Zed" },
         ...(process.platform === "darwin" ? [{ shortcut: () => "alt+z", label: "Open Git diff in Zed" }] : []),
-        { shortcut: () => "right-click", label: "File or line menu" },
       ],
     },
     {
