@@ -31,7 +31,7 @@ function CommentDialog({ ctx, target, value, finish }: Props) {
 
   return <box width="100%" paddingX={2} paddingBottom={1} gap={1}>
     <text fg={theme.text.base} truncate>{label(target)}</text>
-    <scrollbox
+    {target.side !== "file" && <scrollbox
       id="review-comment-preview"
       height="auto"
       minHeight={1}
@@ -44,7 +44,7 @@ function CommentDialog({ ctx, target, value, finish }: Props) {
       scrollX={false}
     >
       <text fg={theme.text.muted} wrapMode="word" flexShrink={0}>{target.snippet}</text>
-    </scrollbox>
+    </scrollbox>}
     <textarea
       id="review-comment-input"
       ref={element => { input = element }}

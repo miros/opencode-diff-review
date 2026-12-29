@@ -201,7 +201,7 @@ export function attach(node: DiffRenderable, review: Review, file: string, rende
     previous?.()
     const comments = review.comments()
     if (!comments.length && !version) return
-    const relevant = comments.filter(c => !c.orphaned && c.file === file)
+    const relevant = comments.filter(c => !c.orphaned && c.file === file).filter(c => c.side !== "file")
     const focus = focused()
     const key = relevant.map(c => `${c.id}:${c.side}:${c.line}:${c.end}:${marker(c)}:${c.id === focus}`).join(",")
     if (drag && key !== version) return

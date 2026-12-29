@@ -36,6 +36,19 @@ async function renderDialog(height: number, show: (ctx: Plugin.Context) => void)
   return { ...ui, press: (key: string) => keys.get(key)!() }
 }
 
+test("the whole-file editor shows the path without a line preview", async () => {
+  const ui = await renderDialog(20, ctx => {
+    void promptComment(ctx, { file: "a.ts", side: "file" })
+  })
+  try {
+    expect(ui.captureCharFrame()).toContain("a.ts (whole file)")
+    expect(ui.renderer.root.findDescendantById("review-comment-preview")).toBeFalsy()
+    ui.press("escape")
+  } finally {
+    ui.renderer.destroy()
+  }
+})
+
 async function open(value = "", height = 24, manage?: { active: boolean }) {
   let result!: Promise<string | undefined>
   const snippet = Array.from({ length: 20 }, (_, i) => `Selected source line ${i + 1}`).join("\n")

@@ -622,6 +622,11 @@ export function DiffViewerContent(props: {
     setSelectedHunk({ fileIndex: next.fileIndex, hunkIndex: next.hunkIndex, scrollTop: patchScroll.scrollTop })
   }
 
+  function commentTop(fileIndex: number, comment: LocatedComment) {
+    if (comment.side !== "file") return patchDiffByFileIndex.get(fileIndex)?.bounds(comment)?.top
+    return patchNodeByFileIndex.get(fileIndex)?.findDescendantById(`file-comment-${comment.id}`)?.y
+  }
+
   function jumpToComment(comment: LocatedComment) {
     const target = targets().find(item => item.comment.id === comment.id)
     if (!target) return
@@ -634,10 +639,10 @@ export function DiffViewerContent(props: {
     setFocusedComment(comment.id)
     const align = () => {
       if (!scroll || scroll.isDestroyed || focusedComment() !== comment.id) return
-      const bounds = patchDiffByFileIndex.get(fileIndex)?.bounds(comment)
-      if (!bounds) return
+      const top = commentTop(fileIndex, comment)
+      if (top === undefined) return
       const padding = Math.min(3, Math.max(0, scroll.viewport.height - FILE_HEADER_HEIGHT - 1))
-      scroll.scrollTo(Math.max(0, bounds.top - scroll.content.y - FILE_HEADER_HEIGHT - padding))
+      scroll.scrollTo(Math.max(0, top - scroll.content.y - FILE_HEADER_HEIGHT - padding))
     }
     // Recheck after the destination file mounts and wrapped rows have been laid out.
     renderer.requestAnimationFrame(() => {
@@ -659,10 +664,10 @@ export function DiffViewerContent(props: {
     const candidates = direction === 1 ? items : items.toReversed()
     const next = candidates.find(item => {
       if (item.rank !== rank) return (item.rank - rank) * direction > 0
-      const bounds = patchDiffByFileIndex.get(item.fileIndex)?.bounds(item.comment)
-      if (!bounds || !scroll) return direction === 1
+      const y = commentTop(item.fileIndex, item.comment)
+      if (y === undefined || !scroll) return direction === 1
       const top = scroll.viewport.y + FILE_HEADER_HEIGHT
-      return direction === 1 ? bounds.top >= top : bounds.top < top
+      return direction === 1 ? y >= top : y < top
     })
     jumpToComment((next ?? candidates[0]).comment)
   }
@@ -1344,17 +1349,20 @@ export function DiffViewerContent(props: {
                                   <For each={notes()}>
                                     {(c) => {
                                       const [hovered, setHovered] = createSignal(false)
+                                      const highlighted = () => hovered() ||
+                                        (c.side === "file" && focusedComment() === c.id)
                                       return (
                                         <box
+                                          id={`file-comment-${c.id}`}
                                           width="100%"
-                                          backgroundColor={hovered() ? theme.background.selection : background()}
+                                          backgroundColor={highlighted() ? theme.background.selection : background()}
                                           paddingLeft={2}
                                           onMouseOver={() => setHovered(true)}
                                           onMouseOut={() => setHovered(false)}
                                           onMouseUp={event => { if (event.button === MouseButton.LEFT) jumpToComment(c) }}
                                         >
                                           <text fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted}>
-                                            <span style={{ fg: isActive(c) ? ACTIVE_MARKER_COLOR : theme.text.muted }}>{marker(c)}</span> {lineRange(c)}: {c.body}
+                                            <span style={{ fg: isActive(c) ? ACTIVE_MARKER_COLOR : theme.text.muted }}>{marker(c)}</span> {c.side === "file" ? "file" : lineRange(c)}: {c.body}
                                           </text>
                                         </box>
                                       )
@@ -1520,6 +1528,10 @@ export function DiffViewerContent(props: {
             state={state}
             reviewed={reviewedFileNames().has(files()[state.fileIndex]?.file ?? "")}
             onToggle={() => toggleFileReviewed(state.fileIndex)}
+            onComment={props.review && (() => {
+              const file = files()[state.fileIndex]
+              if (file) void props.review?.edit({ file: file.file, side: "file" })
+            })}
             onClose={() => setFileMenu(undefined)}
           />
         )}
@@ -1576,7 +1588,7 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean;
         { shortcut: () => "alt+[ / alt+]", label: "Previous / next comment" },
         { shortcut: () => "c", label: "Review comments" },
         ...(process.platform === "darwin" ? [{ shortcut: () => "z", label: "Open Git diff in Zed" }] : []),
-        { shortcut: () => "right-click", label: "File menu (heading or tree)" },
+        { shortcut: () => "right-click", label: "File menu (comment or mark reviewed)" },
       ],
     },
     {

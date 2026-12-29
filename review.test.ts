@@ -299,6 +299,29 @@ function fixture(editor?: TextareaRenderable) {
   return { review, ctx, calls, state, context, prompt, choose }
 }
 
+test("whole-file comments follow the path across diff changes and submit without a code excerpt", async () => {
+  await using ui = await createTestRenderer({ width: 100, height: 12 })
+  const editor = new TextareaRenderable(ui.renderer, { onSubmit: () => { throw Error("unexpected send") } })
+  ui.renderer.root.add(editor)
+  const { context, review, prompt } = fixture(editor)
+  const target = { file: "a", side: "file" } as const
+  await review.edit(target)
+  prompt.mockResolvedValue("Second note")
+  await review.edit(target)
+  let files: { file: string; patch?: string }[] = [{ file: "a" }]
+  const reopened = createReview(context, "original", () => {}, () => files)
+  expect(reopened.comments()).toHaveLength(2)
+  expect(reopened.comments()[0].orphaned).toBeFalsy()
+  files = []
+  expect(reopened.comments()[0].orphaned).toBe(true)
+  files = [{ file: "a", patch }]
+  expect(reopened.comments()[0].orphaned).toBeFalsy()
+  await reopened.toggle(reopened.comments()[1])
+  await reopened.submit()
+  expect(editor.plainText).toContain("a (whole file)\n\nReview comment: Fix it")
+  expect(editor.plainText).not.toContain("Second note")
+})
+
 test("edited comments keep paragraph breaks when added to the prompt", async () => {
   await using ui = await createTestRenderer({ width: 100, height: 12 })
   const editor = new TextareaRenderable(ui.renderer, { onSubmit: () => { throw Error("unexpected send") } })

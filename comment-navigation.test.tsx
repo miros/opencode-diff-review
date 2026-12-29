@@ -1,13 +1,13 @@
 import { expect, spyOn, test } from "bun:test"
 import { PluginContextProvider, type Plugin } from "@opencode/plugin/tui"
 import type { KeymapCommand } from "@opencode/plugin/tui/context"
-import { RGBA, SyntaxStyle } from "@opentui/core"
+import { MouseButton, RGBA, SyntaxStyle } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
 import { createMemo, createSignal } from "solid-js"
 import * as themes from "./packages/tui/src/context/theme"
 import { DiffViewerContent, type DiffFile } from "./packages/tui/src/feature-plugins/system/diff-viewer"
 import type { Review } from "./packages/tui/src/review/controller"
-import { commentTargets } from "./packages/tui/src/review/model"
+import { commentTargets, type Anchor, type LocatedComment } from "./packages/tui/src/review/model"
 import * as zed from "./packages/tui/src/review/zed"
 
 test("mixed comments follow displayed rows, with the old side first on split ties", () => {
@@ -15,7 +15,7 @@ test("mixed comments follow displayed rows, with the old side first on split tie
   const comments = [40, 11, 51, 10, 50, 90, 12].map(line => ({
     file: "a", line, end: line, side: line >= 50 ? "old" as const : "new" as const, id: String(line), snippet: "", body: "",
   }))
-  const lines = (view: "split" | "unified") => commentTargets(comments, files, [0], view).map(t => t.comment.line)
+  const lines = (view: "split" | "unified") => commentTargets(comments, files, [0], view).map(t => t.comment.side === "file" ? "file" : t.comment.line)
   expect(lines("unified")).toEqual([50, 51, 10, 11, 12, 90, 40])
   expect(lines("split")).toEqual([50, 10, 51, 11, 12, 90, 40])
 })
@@ -27,14 +27,19 @@ function file(file: string, additions: number) {
 
 async function renderReview(single: boolean, getFiles?: (context: number) => DiffFile[], width = 80) {
     const files = [file("a.txt", 60), file("b.txt", 3100)]
-    const comments = [
+    const [comments, setComments] = createSignal<LocatedComment[]>([
       { file: "b.txt", line: 2800, active: false },
       { file: "b.txt", line: 3099 },
       { file: "a.txt", line: 40 },
       { file: "a.txt", line: 30, orphaned: true },
       { file: "a.txt", line: 20 },
-    ].map(c => ({ ...c, side: "new", id: String(c.line), end: c.line + (c.line === 40 ? 14 : 1), body: `note ${c.line}`, snippet: "" }))
-    const review = { comments: () => comments } as unknown as Review
+    ].map(c => ({ ...c, side: "new" as const, id: String(c.line), end: c.line + (c.line === 40 ? 14 : 1), body: `note ${c.line}`, snippet: "" })))
+    const review = {
+      comments,
+      edit(target: Anchor) {
+        setComments(previous => [...previous, { ...target, id: "whole", body: "Check naming" }])
+      },
+    } as unknown as Review
     const commands = new Map<string, KeymapCommand>()
     const fg = RGBA.fromHex("#eeeeee")
     const bg = RGBA.fromHex("#181818")
@@ -52,7 +57,7 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
       syntax.mockReturnValue({ currentSyntax: () => style })
       const ctx = {
         renderer, theme, storage: { store: () => [{}] }, ui: { dialog: {} },
-        keymap: { shortcuts: () => [], layer(factory: () => { commands: KeymapCommand[] }) {
+        keymap: { mode: { push: () => () => {} }, shortcuts: () => [], layer(factory: () => { commands: KeymapCommand[] }) {
           for (const command of factory().commands) commands.set(String(command.bind ?? command.id), command)
         } },
       } as unknown as Plugin.Context
@@ -166,6 +171,59 @@ test("hover reveals truncated filenames without resizing the tree", async () => 
     await ui.mockMouse.click(x, y)
     for (let i = 0; i < 4; i++) await ui.renderOnce()
     expect(ui.captureCharFrame()).toContain(`${name} line 1`)
+  } finally {
+    dispose()
+  }
+})
+
+test("the file menu highlights only the hovered row and clears it on leave", async () => {
+  const { ui, dispose } = await renderReview(true)
+  try {
+    await ui.renderOnce()
+    const rows = ui.captureCharFrame().split("\n")
+    const y = rows.findIndex(row => row.includes("a.txt"))
+    const x = rows[y].indexOf("a.txt")
+    await ui.mockMouse.click(x, y, MouseButton.RIGHT)
+    await ui.renderOnce()
+    const colors = () => ui.captureSpans().lines.slice(y + 1, y + 3).map(row =>
+      row.spans.find(span => /Mark complete|Add file comment/.test(span.text))!.bg)
+    const [idle] = colors()
+    expect(colors()).toEqual([idle, idle])
+    await ui.mockMouse.moveTo(x + 3, y + 1)
+    await ui.renderOnce()
+    const [highlight] = colors()
+    expect(highlight).not.toEqual(idle)
+    expect(colors()).toEqual([highlight, idle])
+    await ui.mockMouse.moveTo(x + 3, y + 2)
+    await ui.renderOnce()
+    expect(colors()).toEqual([idle, highlight])
+    await ui.mockMouse.moveTo(0, 0)
+    await ui.renderOnce()
+    expect(colors()).toEqual([idle, idle])
+  } finally {
+    dispose()
+  }
+})
+
+test("the file menu adds a whole-file comment alongside line comments and navigation returns to it", async () => {
+  const { ui, run, dispose } = await renderReview(true)
+  try {
+    await ui.renderOnce()
+    const click = async (label: string, button: MouseButton.LEFT | MouseButton.RIGHT = MouseButton.LEFT) => {
+      const rows = ui.captureCharFrame().split("\n")
+      const y = rows.findIndex(row => row.includes(label))
+      expect(y).toBeGreaterThanOrEqual(0)
+      await ui.mockMouse.click(rows[y].indexOf(label), y, button)
+      await ui.renderOnce()
+    }
+    await click("a.txt", MouseButton.RIGHT)
+    await click("Add file comment")
+    expect(ui.captureCharFrame()).toContain("● file: Check naming")
+    await click("20-21: note 20")
+    for (let i = 0; i < 4; i++) await ui.renderOnce()
+    expect(ui.captureCharFrame()).toContain("a.txt line 20")
+    await run("alt+[")
+    expect(ui.captureCharFrame()).toContain("● file: Check naming")
   } finally {
     dispose()
   }

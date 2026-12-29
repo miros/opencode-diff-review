@@ -33,7 +33,7 @@ function CommentList({ ctx, review, initial, jump }: { ctx: Plugin.Context; revi
   }
   function goTo(c: LocatedComment) {
     if (c.orphaned) {
-      ctx.ui.toast.show({ message: "This comment has no matching lines in the current diff.", variant: "warning" })
+      ctx.ui.toast.show({ message: c.side === "file" ? "This file is missing from the current diff." : "This comment has no matching lines in the current diff.", variant: "warning" })
       return
     }
     dialog.clear()
@@ -63,7 +63,7 @@ function CommentList({ ctx, review, initial, jump }: { ctx: Plugin.Context; revi
   return <DialogLayout header={<text fg={theme.text.base}>Review comments ({count()})</text>}>
     <box>
       <For each={review.comments().slice(start(), start() + rows())}
-        fallback={<text fg={theme.text.muted}>Click or drag line numbers to add a comment.</text>}>
+        fallback={<text fg={theme.text.muted}>Right-click a file or select line numbers to add a comment.</text>}>
         {(c, i) => <box height={2} backgroundColor={start() + i() === index() ? theme.background.raised.high : undefined}
           onMouseOver={() => setCursor(start() + i())}
           onMouseUp={event => { if (event.button === 0) goTo(c) }}>

@@ -258,7 +258,9 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
                   if (event.button === MouseButton.LEFT) void props.review?.manage(c)
                 }}>
                   <text truncate fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted}>
-                    <span style={{ fg: isActive(c) ? ACTIVE_MARKER_COLOR : theme.text.muted }}>{commentMarker(c)}</span> {truncateFilePath(c.file, Math.max(1, contentWidth() - String(c.line).length - 1))}:{c.line}
+                    <span style={{ fg: isActive(c) ? ACTIVE_MARKER_COLOR : theme.text.muted }}>{commentMarker(c)}</span> {c.side === "file"
+                      ? truncateFilePath(c.file, contentWidth())
+                      : `${truncateFilePath(c.file, Math.max(1, contentWidth() - String(c.line).length - 1))}:${c.line}`}
                   </text>
                   <text wrapMode="none" truncate fg={theme.text.muted}>  {c.body.replace(/[\r\n]+/g, " ")}</text>
                 </box>}

@@ -23,12 +23,14 @@ export function createReview(ctx: Plugin.Context, sessionID: string, close: () =
     initial: { comments: [] },
   })
   let inserting = false
-  const cache = new Map<string, { patch?: string; location: Pick<LocatedComment, "line" | "end" | "orphaned"> }>()
+  const cache = new Map<string, { patch?: string; location: Pick<ReturnType<typeof locate>, "line" | "end" | "orphaned"> }>()
   const comments = (): LocatedComment[] => {
     const current = files?.()
     if (!current) return state.comments
     return state.comments.map(c => {
-      const patch = current.find(f => f.file === c.file)?.patch
+      const file = current.find(f => f.file === c.file)
+      if (c.side === "file") return file ? c : { ...c, orphaned: true }
+      const patch = file?.patch
       let entry = cache.get(c.id)
       if (!entry || entry.patch !== patch) {
         const { line, end, orphaned } = locate(c, patch)
@@ -81,7 +83,7 @@ export function createReview(ctx: Plugin.Context, sessionID: string, close: () =
     if (!ids.size) return
     const confirmed = await dialog.confirm({
       title: "Remove all orphaned comments?",
-      message: `Permanently delete ${ids.size} orphaned ${ids.size === 1 ? "comment" : "comments"} from this review? Other diff sources may still show matching lines.`,
+      message: `Permanently delete ${ids.size} orphaned ${ids.size === 1 ? "comment" : "comments"} from this review? Other diff sources may still show matching files or lines.`,
       label: { confirm: "Remove", cancel: "Cancel" },
     })
     if (!confirmed || inserting) return
