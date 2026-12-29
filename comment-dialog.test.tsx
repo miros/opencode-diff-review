@@ -83,10 +83,10 @@ for (const key of ["escape", "return"]) {
   })
 }
 
-for (const text of ["a.ts:2 (new)", "Second note"]) {
+for (const text of ["a.ts:2", "Second note"]) {
   test(`clicking ${text} jumps to the corresponding review comment`, async () => {
     const comments = ["First note", "Second note"].map((body, i) => ({
-      id: String(i), file: "a.ts", side: "new", line: i + 1, end: i + 1, snippet: "code", body,
+      id: String(i), file: "a.ts", side: i === 0 ? "old" : "new", line: i + 1, end: i + 1, snippet: "code", body,
     }))
     const jumped: string[] = []
     const ui = await renderDialog(24, ctx => {
@@ -95,6 +95,8 @@ for (const text of ["a.ts:2 (new)", "Second note"]) {
     })
     try {
       const lines = ui.captureCharFrame().split("\n")
+      expect(ui.captureCharFrame()).toContain("a.ts:1 (old)")
+      expect(ui.captureCharFrame()).not.toContain("(new)")
       const y = lines.findIndex(line => line.includes(text))
       await ui.mockMouse.click(lines[y].indexOf(text), y)
       await ui.renderOnce()
@@ -134,7 +136,8 @@ test("comment actions show the full comment without search and default to Edit",
   const ui = await open("First paragraph\n\nSecond paragraph", 24, { active: true })
   try {
     const frame = ui.captureCharFrame()
-    expect(frame).toContain("a.ts:12-31 (new)")
+    expect(frame).toContain("a.ts:12-31")
+    expect(frame).not.toContain("(new)")
     expect(frame).not.toContain("Search")
     const lines = frame.split("\n")
     expect(lines[lines.findIndex(line => line.includes("First paragraph")) + 2]).toContain("Second paragraph")
@@ -208,7 +211,8 @@ test("editing shows the saved comment and Escape discards changes", async () => 
 test("the full range scrolls above a five-line comment input", async () => {
   const ui = await open()
   try {
-    expect(ui.captureCharFrame()).toContain("a.ts:12-31 (new)")
+    expect(ui.captureCharFrame()).toContain("a.ts:12-31")
+    expect(ui.captureCharFrame()).not.toContain("(new)")
     expect(ui.preview.height).toBe(6)
     ui.preview.scrollBy(20)
     await ui.renderOnce()

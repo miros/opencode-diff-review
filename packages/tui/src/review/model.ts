@@ -110,7 +110,7 @@ export function lineRange(c: Anchor) {
 }
 
 export function label(c: Anchor) {
-  return `${c.file}:${lineRange(c)} (${c.side})`
+  return `${c.file}:${lineRange(c)}${c.side === "old" ? " (old)" : ""}`
 }
 
 export function prompt(comments: readonly LocatedComment[]) {
