@@ -29,6 +29,21 @@ function* sourceRows(node: DiffRenderable, gutter: LineNumberRenderable, signs =
 
 export type ScreenLine = Point & { y: number }
 
+export function* visibleNewLines(node: DiffRenderable, top: number, bottom: number) {
+  for (const gutter of gutters(node)) {
+    const code = gutter.getChildren().find((child): child is CodeRenderable => "lineInfo" in child)
+    if (!code) continue
+    const rows = code.lineInfo.lineSources
+    const numbers = gutter.getLineNumbers()
+    const signs = gutter.getLineSigns()
+    for (let y = Math.max(top, code.y); y < Math.min(bottom, code.y + rows.length); y++) {
+      const row = rows[y - code.y]
+      const line = numbers.get(row)
+      if (line !== undefined && sideOf(node, gutter, row, signs) === "new") yield { line, y }
+    }
+  }
+}
+
 export function contextAnchors(node: DiffRenderable, center: number) {
   let nearest: ScreenLine | undefined
   let change: ScreenLine | undefined
@@ -108,10 +123,10 @@ function paintMarkers(gutter: LineNumberRenderable, starts: Map<number, Comment>
   return () => { if (!cells.isDestroyed) cells.renderAfter = previous }
 }
 
-function gutterHit(node: DiffRenderable, x: number, y: number) {
+function gutterHit(node: DiffRenderable, x: number, y: number, includeCode = false) {
   for (const gutter of gutters(node)) {
     const code = gutter.getChildren().find((child): child is CodeRenderable => "lineInfo" in child)
-    if (!code || x < gutter.x || x >= code.x || y < code.y || y >= code.y + code.height) continue
+    if (!code || x < gutter.x || x >= code.x + (includeCode ? code.width : 0) || y < code.y || y >= code.y + code.height) continue
     const sources = code.lineInfo.lineSources
     const row = sources[y - code.y]
     const line = gutter.getLineNumbers().get(row)
@@ -124,6 +139,10 @@ function gutterHit(node: DiffRenderable, x: number, y: number) {
 
 export function hit(node: DiffRenderable, x: number, y: number): Point | undefined {
   return gutterHit(node, x, y)?.point
+}
+
+export function lineAt(node: DiffRenderable, x: number, y: number) {
+  return gutterHit(node, x, y, true)?.point.line
 }
 
 function preview(node: DiffRenderable, gutter: LineNumberRenderable, start: Point, color: RGBA) {

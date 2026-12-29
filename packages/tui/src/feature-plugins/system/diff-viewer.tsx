@@ -33,7 +33,8 @@ import { PatchDiff, patchAnchors, type PatchDiffRef } from "../../component/patc
 import type { ScreenLine } from "../../review/gutter"
 import { createReview, type Review } from "../../review/controller"
 import { trackPrompt } from "../../review/editor"
-import { openZedDiff } from "../../review/zed"
+import { visibleNewLines } from "../../review/gutter"
+import { openZedDiff, openZedFile } from "../../review/zed"
 import { ACTIVE_MARKER_COLOR, commentTargets, isActive, lineRange, marker, type LocatedComment } from "../../review/model"
 import { showComments } from "../../review/list"
 import { compare, describe, parseComparison, revisionOptions, type Comparison } from "../../review/git"
@@ -64,7 +65,7 @@ const CONTEXT_STEP = 4
 type DiffMode = DiffSource
 type DiffView = "split" | "unified"
 type SelectedHunk = { readonly fileIndex: number; readonly hunkIndex: number; readonly scrollTop: number }
-type FileMenuState = { readonly fileIndex: number; readonly x: number; readonly y: number; readonly comment?: LocatedComment }
+type FileMenuState = { readonly fileIndex: number; readonly x: number; readonly y: number; readonly comment?: LocatedComment; readonly line?: number }
 
 export type DiffFile = {
   readonly file: string
@@ -764,12 +765,12 @@ export function DiffViewerContent(props: {
     scrollToPatchFileIndexAfterRender(nextFileIndex)
   }
 
-  const openFileMenu = (fileIndex: number, event: MouseEvent, comment?: LocatedComment) => {
+  const openFileMenu = (fileIndex: number, event: MouseEvent, target?: LocatedComment | number) => {
     if (event.button !== MouseButton.RIGHT) return
     event.preventDefault()
     event.stopPropagation()
     props.panel?.focus()
-    setFileMenu({ fileIndex, x: event.x, y: event.y, comment })
+    setFileMenu({ fileIndex, x: event.x, y: event.y, ...(typeof target === "number" ? { line: target } : { comment: target }) })
   }
 
   const close = () => {
@@ -821,7 +822,53 @@ export function DiffViewerContent(props: {
     if (props.contextLines > 0) changeContext(props.contextLines - CONTEXT_STEP)
   }
 
+  const visibleLine = (index: number, position: "top" | "center") => {
+    if (!scroll) return 1
+    const top = scroll.viewport.y + FILE_HEADER_HEIGHT
+    const bottom = scroll.viewport.y + scroll.viewport.height
+    const target = position === "center" ? Math.floor((top + bottom) / 2) : top
+    let nearest = 1
+    let distance = Infinity
+    for (const node of patchDiffByFileIndex.get(index)?.hunks() ?? []) {
+      if (node.y >= bottom || node.y + node.height <= top) continue
+      if (!("diff" in node)) return Math.max(1, Math.min(node.height, target - node.y + 1))
+      for (const { line, y } of visibleNewLines(node, top, bottom)) {
+        if (Math.abs(y - target) < distance) {
+          nearest = line
+          distance = Math.abs(y - target)
+        }
+        if (y >= target) return nearest
+      }
+    }
+    return nearest
+  }
+  const zedError = (error: unknown) => {
+    props.context.ui.toast.show({ title: "Zed", variant: "error", message: error instanceof Error ? error.message : String(error) })
+  }
+  const currentFile = () => selectedFileIndex() ?? currentPatchFileIndex()
+  const setAllFilesCollapsed = (collapsed: boolean) => {
+    const current = currentFile()
+    setSelectedHunk(undefined)
+    setFocusedComment(undefined)
+    setSelectedFileIndex(current)
+    setCollapsedFiles(new Set(collapsed ? files().map(file => file.file) : []))
+    if (current !== undefined) scrollToPatchFileIndexAfterRender(current)
+  }
+  const expandAll = () => setAllFilesCollapsed(false)
+  const collapseAll = () => setAllFilesCollapsed(true)
+
+  const openFileInZed = (index: number | undefined, target: number | "top" | "center") => {
+    if (index === undefined) return
+    const file = files()[index]
+    if (!file || file.status === "deleted") return
+    const line = typeof target === "number" ? target : visibleLine(index, target)
+    return openZedFile(props.directory, file.file, line).catch(zedError)
+  }
+
   const commands: KeymapCommand[] = [
+    // Ghostty on macOS sends Alt+F and Alt+B for Option+Right and Option+Left.
+    { bind: "alt+right,alt+f", title: "Expand all files", run: expandAll },
+    { bind: "alt+left,alt+b", title: "Collapse all files", run: collapseAll },
     { bind: "+", title: "Increase diff context", run: increaseContext },
     { bind: "=", title: "Increase diff context", run: increaseContext },
     { bind: "shift+=", title: "Increase diff context", run: increaseContext },
@@ -830,15 +877,14 @@ export function DiffViewerContent(props: {
     { bind: "c", title: "Review comments", enabled: () => !!props.review, run: openComments },
     {
       bind: "z",
+      title: "Open file in Zed",
+      run: () => openFileInZed(currentFile(), "center"),
+    },
+    {
+      bind: "alt+z",
       title: "Open Git diff in Zed",
       enabled: () => process.platform === "darwin",
-      run: async () => {
-        try {
-          await openZedDiff(props.directory)
-        } catch (error) {
-          props.context.ui.toast.show({ title: "Zed", variant: "error", message: error instanceof Error ? error.message : String(error) })
-        }
-      },
+      run: () => openZedDiff(props.directory).catch(zedError),
     },
     { bind: "alt+[", title: "Previous comment", enabled: () => targets().length > 0, run: () => jumpRelativeComment(-1) },
     { bind: "alt+]", title: "Next comment", enabled: () => targets().length > 0, run: () => jumpRelativeComment(1) },
@@ -1289,7 +1335,13 @@ export function DiffViewerContent(props: {
                           <Show when={index() > 0}>
                             <CardGap glyph="▄" card={background()} surface={surface()} left={leftInset()} right={rightInset()} />
                           </Show>
-                          <box backgroundColor={background()} marginLeft={leftInset()} marginRight={rightInset()}>
+                          <box backgroundColor={background()} marginLeft={leftInset()} marginRight={rightInset()}
+                            onMouseDown={event => {
+                              if (event.button !== MouseButton.RIGHT || entry.file.status === "deleted") return
+                              const line = patchDiffByFileIndex.get(entry.fileIndex)?.lineAt(event.x, event.y)
+                              if (line !== undefined) openFileMenu(entry.fileIndex, event, line)
+                            }}
+                          >
                             <box
                               id={`diff-file-header-${entry.fileIndex}`}
                               onMouseDown={(event) => openFileMenu(entry.fileIndex, event)}
@@ -1541,6 +1593,9 @@ export function DiffViewerContent(props: {
             review={props.review}
             reviewed={reviewedFileNames().has(files()[state.fileIndex]?.file ?? "")}
             onToggle={() => toggleFileReviewed(state.fileIndex)}
+            onExpandAll={expandAll}
+            onCollapseAll={collapseAll}
+            onOpenZed={files()[state.fileIndex]?.status === "deleted" ? undefined : () => openFileInZed(state.fileIndex, state.line ?? "top")}
             onComment={props.review && (() => {
               const file = files()[state.fileIndex]
               if (file) void props.review?.edit({ file: file.file, side: "file" })
@@ -1598,10 +1653,13 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean;
           label: props.single ? "Review + next / reopen" : "Review + collapse / reopen",
         },
         { shortcut: shortcut("diff.next_hunk", "diff.previous_hunk"), label: "Next / previous change" },
+        { shortcut: () => "alt+right", label: "Expand all files" },
+        { shortcut: () => "alt+left", label: "Collapse all files" },
         { shortcut: () => "alt+[ / alt+]", label: "Previous / next comment" },
         { shortcut: () => "c", label: "Review comments" },
-        ...(process.platform === "darwin" ? [{ shortcut: () => "z", label: "Open Git diff in Zed" }] : []),
-        { shortcut: () => "right-click", label: "File menu (comment or mark reviewed)" },
+        { shortcut: () => "z", label: "Open file in Zed" },
+        ...(process.platform === "darwin" ? [{ shortcut: () => "alt+z", label: "Open Git diff in Zed" }] : []),
+        { shortcut: () => "right-click", label: "File or line menu" },
       ],
     },
     {

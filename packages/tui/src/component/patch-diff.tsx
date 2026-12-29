@@ -16,11 +16,12 @@ import { useRenderer } from "../context/renderer"
 import { useTheme } from "../context/theme"
 import { batch, createMemo, createSignal, For, onCleanup, Show, splitProps } from "solid-js"
 import { splitAddedPatch, splitPatchHunks, type AddedPatchChunk } from "../util/diff"
-import { attach, commentBounds, contextAnchors, type ScreenLine } from "../review/gutter"
+import { attach, commentBounds, contextAnchors, lineAt, type ScreenLine } from "../review/gutter"
 import type { Point } from "../review/model"
 import type { Review } from "../review/controller"
 
 export interface PatchDiffRef {
+  readonly lineAt: (x: number, y: number) => number | undefined
   readonly hunks: () => readonly (DiffRenderable | BoxRenderable)[]
   readonly bounds: (range: Point & { end: number }) => { top: number; bottom: number } | undefined
 }
@@ -73,6 +74,11 @@ export function PatchDiff(props: Props) {
   const nodes = new Map<number, DiffRenderable>()
   let virtualRoot: BoxRenderable | undefined
   local.ref?.({
+    lineAt(x, y) {
+      for (const node of nodes.values()) {
+        if (!node.isDestroyed && y >= node.y && y < node.y + node.height) return lineAt(node, x, y)
+      }
+    },
     bounds(comment) {
       if (chunks()) {
         if (!virtualRoot || virtualRoot.isDestroyed) return

@@ -9,26 +9,34 @@ import { isActive, type LocatedComment } from "../../review/model"
 
 export function DiffFileMenu(props: {
   context: Plugin.Context
-  state: { x: number; y: number; comment?: LocatedComment }
+  state: { x: number; y: number; comment?: LocatedComment; line?: number }
   review?: Review
   reviewed: boolean
   onToggle: () => void
+  onExpandAll: () => void
+  onCollapseAll: () => void
   onComment?: () => void
+  onOpenZed?: () => void
   onClose: () => void
 }) {
   const dimensions = useTerminalDimensions()
   const theme = props.context.theme
   const [selected, setSelected] = createSignal<number>()
   const current = () => selected() ?? 0
-  const { comment } = props.state
+  const { comment, line } = props.state
   const review = props.review
-  const items = () => comment && review ? [
+  const items = () => line !== undefined && props.onOpenZed ? [
+    { label: "Open file in Zed", run: props.onOpenZed },
+  ] : comment && review ? [
     { label: "Edit", run: () => review.edit(comment, comment) },
     { label: isActive(comment) ? "Turn off" : "Turn on", run: () => review.toggle(comment) },
     { label: "Delete", run: () => review.remove(comment) },
   ] : [
     { label: props.reviewed ? "Mark incomplete" : "Mark complete", run: props.onToggle },
     ...(props.onComment ? [{ label: "Add file comment", run: props.onComment }] : []),
+    ...(props.onOpenZed ? [{ label: "Open file in Zed", run: props.onOpenZed }] : []),
+    { label: "Expand all", run: props.onExpandAll },
+    { label: "Collapse all", run: props.onCollapseAll },
   ]
   const width = () => Math.min(comment ? 10 : 19, dimensions().width)
   const run = (index: number) => {
@@ -41,7 +49,8 @@ export function DiffFileMenu(props: {
     mode: "menu",
     commands: [
       { bind: "escape,ctrl+c", title: "Close file menu", group: "Diff", run: props.onClose },
-      { bind: "up,down", title: "Switch file action", group: "Diff", run: () => setSelected((current() + 1) % items().length) },
+      { bind: "up", title: "Previous file action", group: "Diff", run: () => setSelected((current() + items().length - 1) % items().length) },
+      { bind: "down", title: "Next file action", group: "Diff", run: () => setSelected((current() + 1) % items().length) },
       { bind: "return", title: items()[current()].label, group: "Diff", run: () => run(current()) },
     ],
   }))

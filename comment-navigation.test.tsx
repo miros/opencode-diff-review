@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
 import { PluginContextProvider, type Plugin } from "@opencode/plugin/tui"
 import type { KeymapCommand } from "@opencode/plugin/tui/context"
-import { MouseButton, RGBA, SyntaxStyle } from "@opentui/core"
+import { MouseButton, parseKeypress, RGBA, SyntaxStyle } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
 import { createMemo, createSignal } from "solid-js"
 import * as themes from "./packages/tui/src/context/theme"
@@ -65,7 +65,9 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
       const ctx = {
         renderer, theme, storage: { store: () => [{}] }, ui: { dialog: {} },
         keymap: { mode: { push: () => () => {} }, shortcuts: () => [], layer(factory: () => { commands: KeymapCommand[] }) {
-          for (const command of factory().commands) commands.set(String(command.bind ?? command.id), command)
+          for (const command of factory().commands) {
+            for (const key of String(command.bind ?? command.id).split(",")) commands.set(key, command)
+          }
         } },
       } as unknown as Plugin.Context
       const [lines, setLines] = createSignal(12)
@@ -127,6 +129,58 @@ test("collapsing a file preserves its review status", async () => {
   }
 })
 
+test("collapse and expand shortcuts keep the current file visible and preserve reviewed marks", async () => {
+  const { ui, run, dispose } = await renderReview(false)
+  try {
+    await ui.renderOnce()
+    await run("diff.next_file")
+    await run("diff.mark_reviewed")
+    await run("alt+left")
+    expect(ui.captureCharFrame()).toContain("▸ a.txt")
+    expect(ui.captureCharFrame()).toMatch(/▸ b\.txt .*✓/)
+    await run("alt+right")
+    expect(ui.captureCharFrame()).toMatch(/▾ b\.txt .*✓/)
+    expect(ui.captureCharFrame()).toContain("b.txt line 1")
+    await run("diff.first")
+    expect(ui.captureCharFrame()).toContain("a.txt line 1")
+  } finally {
+    dispose()
+  }
+})
+
+test("Ghostty Option+Arrow sequences collapse and expand files", async () => {
+  const { ui, run, dispose } = await renderReview(false)
+  try {
+    await ui.renderOnce()
+    for (const [sequence, marker] of [["\x1bb", "▸"], ["\x1bf", "▾"]]) {
+      const key = parseKeypress(sequence)
+      expect(key?.meta).toBe(true)
+      await run(`alt+${key?.name}`)
+      expect(ui.captureCharFrame()).toContain(`${marker} a.txt`)
+    }
+  } finally {
+    dispose()
+  }
+})
+
+test("the file menu collapses and expands every file", async () => {
+  const { ui, clickTitle, dispose } = await renderReview(false, () => [file("one.txt", 2), file("two.txt", 2)])
+  try {
+    await ui.renderOnce()
+    for (const [action, marker] of [["Collapse all", "▸"], ["Expand all", "▾"]]) {
+      const rows = ui.captureCharFrame().split("\n")
+      const y = rows.findIndex(row => row.includes("one.txt"))
+      await ui.mockMouse.click(rows[y].indexOf("one.txt"), y, MouseButton.RIGHT)
+      await ui.renderOnce()
+      await clickTitle(action)
+      expect(ui.captureCharFrame()).toContain(`${marker} one.txt`)
+      expect(ui.captureCharFrame()).toContain(`${marker} two.txt`)
+    }
+  } finally {
+    dispose()
+  }
+})
+
 test("jumping to a comment expands its collapsed file", async () => {
   const { ui, run, clickTitle, dispose } = await renderReview(false)
   try {
@@ -142,11 +196,65 @@ test("jumping to a comment expands its collapsed file", async () => {
   }
 })
 
-test("z opens the current project in Zed's Git diff view", async () => {
+test("z opens the middle visible line in Zed after scrolling", async () => {
+  const view = await renderReview(false)
+  const open = spyOn(zed, "openZedFile").mockResolvedValue(undefined)
+  try {
+    await view.ui.renderOnce()
+    await view.run("alt+]")
+    await view.run("z")
+    const visible = [...view.ui.captureCharFrame().matchAll(/a\.txt line (\d+)/g)]
+    expect(visible.length).toBeGreaterThan(2)
+    expect(open).toHaveBeenCalledWith("/work/my project", "a.txt", Number(visible[Math.floor(visible.length / 2)][1]))
+  } finally {
+    open.mockRestore()
+    view.dispose()
+  }
+})
+
+test("the file menu opens the clicked file at its first visible line in Zed", async () => {
+  const view = await renderReview(false, lines => [file("short.txt", 2), modified("second.txt", lines)])
+  const open = spyOn(zed, "openZedFile").mockResolvedValue(undefined)
+  try {
+    await view.ui.renderOnce()
+    const rows = view.ui.captureCharFrame().split("\n")
+    const y = rows.findIndex(row => row.includes("second.txt"))
+    await view.ui.mockMouse.click(rows[y].indexOf("second.txt"), y, MouseButton.RIGHT)
+    await view.ui.renderOnce()
+    await view.clickTitle("Open file in Zed")
+    expect(open).toHaveBeenCalledWith("/work/my project", "second.txt", 38)
+  } finally {
+    open.mockRestore()
+    view.dispose()
+  }
+})
+
+test("right-clicking code or its line number opens the clicked line in Zed", async () => {
+  const view = await renderReview(false)
+  const open = spyOn(zed, "openZedFile").mockResolvedValue(undefined)
+  try {
+    await view.ui.renderOnce()
+    await view.run("alt+]")
+    for (const [line, label] of [[21, "a.txt line 21"], [23, "23"]] as const) {
+      const rows = view.ui.captureCharFrame().split("\n")
+      const y = rows.findIndex(row => row.includes(`a.txt line ${line}`))
+      await view.ui.mockMouse.click(rows[y].indexOf(label), y, MouseButton.RIGHT)
+      await view.ui.renderOnce()
+      expect(view.ui.captureCharFrame()).not.toContain("Mark complete")
+      await view.clickTitle("Open file in Zed")
+      expect(open).toHaveBeenLastCalledWith("/work/my project", "a.txt", line)
+    }
+  } finally {
+    open.mockRestore()
+    view.dispose()
+  }
+})
+
+test("Alt+Z opens the current project in Zed's Git diff view", async () => {
   const view = await renderReview(false)
   const open = spyOn(zed, "openZedDiff").mockResolvedValue(undefined)
   try {
-    await view.run("z")
+    await view.run("alt+z")
     expect(open).toHaveBeenCalledWith("/work/my project")
   } finally {
     open.mockRestore()

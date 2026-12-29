@@ -1,7 +1,21 @@
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
+import { resolve } from "node:path"
 import { promisify } from "node:util"
 
 const run = promisify(execFile)
+
+export function openZedFile(directory: string, file: string, line: number) {
+  return new Promise<void>((done, reject) => {
+    const args = ["--classic", directory, `${resolve(directory, file)}:${line}`]
+    const child = spawn("zed", args, { detached: true, stdio: "ignore" })
+    child.once("error", reject)
+    child.once("exit", code => {
+      if (code === 0) done()
+      else reject(new Error(`zed exited with code ${code}`))
+    })
+    child.unref()
+  })
+}
 
 const projectDiff = `
 tell application "System Events"
