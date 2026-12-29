@@ -80,12 +80,67 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
       commands.get(key)!.run()
       for (let i = 0; i < frames; i++) await ui.renderOnce()
     }
-    return { ui, run, dispose() {
+    const clickTitle = async (name: string) => {
+      const rows = ui.captureCharFrame().split("\n")
+      const y = rows.findIndex(row => row.includes(name))
+      expect(y).toBeGreaterThanOrEqual(0)
+      await ui.mockMouse.click(rows[y].indexOf(name), y)
+      await ui.renderOnce()
+    }
+    return { ui, run, clickTitle, dispose() {
       syntax.mockRestore()
       ui.renderer.destroy()
       style.destroy()
     } }
 }
+
+for (const single of [true, false]) {
+  test(`clicking a file title collapses and expands its diff in ${single ? "single" : "all"} file view`, async () => {
+    const { ui, clickTitle, dispose } = await renderReview(single)
+    try {
+      await ui.renderOnce()
+      await clickTitle("a.txt")
+      expect(ui.captureCharFrame()).toContain("▸ a.txt")
+      expect(ui.captureCharFrame()).not.toContain("note 20")
+      expect(ui.captureCharFrame()).not.toContain("a.txt line 1")
+      if (!single) expect(ui.captureCharFrame()).toContain("b.txt line 1")
+      await clickTitle("a.txt")
+      expect(ui.captureCharFrame()).toContain("▾ a.txt")
+      expect(ui.captureCharFrame()).toContain("a.txt line 1")
+    } finally {
+      dispose()
+    }
+  })
+}
+
+test("collapsing a file preserves its review status", async () => {
+  const { ui, run, clickTitle, dispose } = await renderReview(false)
+  try {
+    await ui.renderOnce()
+    await run("diff.mark_reviewed")
+    await clickTitle("a.txt")
+    expect(ui.captureCharFrame()).toMatch(/▾ a\.txt .*✓/)
+    await clickTitle("a.txt")
+    expect(ui.captureCharFrame()).toMatch(/▸ a\.txt .*✓/)
+  } finally {
+    dispose()
+  }
+})
+
+test("jumping to a comment expands its collapsed file", async () => {
+  const { ui, run, clickTitle, dispose } = await renderReview(false)
+  try {
+    await ui.renderOnce()
+    await clickTitle("a.txt")
+    await run("alt+]")
+    expect(ui.captureCharFrame()).toContain("a.txt line 20")
+    await clickTitle("a.txt")
+    expect(ui.captureCharFrame()).toContain("▸ a.txt")
+    expect(ui.captureCharFrame()).toContain("b.txt line 1")
+  } finally {
+    dispose()
+  }
+})
 
 test("z opens the current project in Zed's Git diff view", async () => {
   const view = await renderReview(false)

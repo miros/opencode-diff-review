@@ -473,7 +473,7 @@ export function DiffViewerContent(props: {
   const patchFileIndexes = createMemo(() => orderedPatchFileIndexes(flattenFileTree(fileTree())))
   const targets = createMemo(() => commentTargets(comments(), files(), patchFileIndexes(), view()))
   const [focusedComment, setFocusedComment] = createSignal<string>()
-  const [revealedReviewed, setRevealedReviewed] = createSignal<ReadonlySet<string>>(new Set())
+  const [collapsedFiles, setCollapsedFiles] = createSignal<ReadonlySet<string>>(new Set())
   const helpShortcut = () => props.context.keymap.shortcuts("diff.help")[0]
   const [scrollProgress, setScrollProgress] = createSignal<number>()
   let scroll: ScrollBoxRenderable | undefined
@@ -500,7 +500,7 @@ export function DiffViewerContent(props: {
     setExpandedFileNodes(allExpandedFileTreeDirectories(fileTree()))
     setSelectedFileIndex(undefined)
     setReviewedFileNames(new Set<string>())
-    setRevealedReviewed(new Set<string>())
+    setCollapsedFiles(new Set<string>())
     setFocusedComment(undefined)
     setExhaustedFileIndex(undefined)
     setFileMenu(undefined)
@@ -631,9 +631,7 @@ export function DiffViewerContent(props: {
     const target = targets().find(item => item.comment.id === comment.id)
     if (!target) return
     const { fileIndex } = target
-    if (reviewedFileNames().has(comment.file)) {
-      setRevealedReviewed(previous => new Set(previous).add(comment.file))
-    }
+    setFileCollapsed(comment.file, false)
     selectPatchFile(fileIndex)
     setSelectedHunk(undefined)
     setFocusedComment(comment.id)
@@ -727,6 +725,16 @@ export function DiffViewerContent(props: {
     setExpandedFileNodes((expanded) => toggleFileTreeDirectory(fileTree(), expanded, row.id))
   }
 
+  function setFileCollapsed(file: string, collapsed: boolean) {
+    setCollapsedFiles(previous => {
+      if (previous.has(file) === collapsed) return previous
+      const next = new Set(previous)
+      if (collapsed) next.add(file)
+      else next.delete(file)
+      return next
+    })
+  }
+
   const toggleFileReviewed = (fileIndex: number | undefined) => {
     if (fileIndex === undefined) return
     const file = files()[fileIndex]?.file
@@ -735,13 +743,7 @@ export function DiffViewerContent(props: {
     const anchor = current === undefined ? undefined : patchNodeByFileIndex.get(current)
     const offset = anchor && scroll ? scroll.viewport.y - anchor.y : undefined
     const reviewed = reviewedFileNames().has(file)
-    if (revealedReviewed().has(file)) {
-      setRevealedReviewed(previous => {
-        const next = new Set(previous)
-        next.delete(file)
-        return next
-      })
-    }
+    setFileCollapsed(file, !reviewed)
     setReviewedFileNames((reviewed) => {
       const next = new Set(reviewed)
       if (next.has(file)) next.delete(file)
@@ -1274,7 +1276,7 @@ export function DiffViewerContent(props: {
                   <For each={visiblePatchFiles()}>
                     {(entry, index) => {
                       const reviewed = () => reviewedFileNames().has(entry.file.file)
-                      const collapsed = () => reviewed() && !revealedReviewed().has(entry.file.file)
+                      const collapsed = () => collapsedFiles().has(entry.file.file)
                       const notes = createMemo(() => comments().filter(c => !c.orphaned && c.file === entry.file.file))
                       const background = () =>
                         reviewed() ? theme.background.raised.high : theme.diff.background.context
@@ -1291,6 +1293,14 @@ export function DiffViewerContent(props: {
                             <box
                               id={`diff-file-header-${entry.fileIndex}`}
                               onMouseDown={(event) => openFileMenu(entry.fileIndex, event)}
+                              onMouseUp={(event) => {
+                                if (event.button !== MouseButton.LEFT) return
+                                props.panel?.focus()
+                                clearPatchSelection()
+                                const node = patchNodeByFileIndex.get(entry.fileIndex)
+                                if (node && scroll && node.y < scroll.viewport.y) scrollPatchNodeToTop(node)
+                                setFileCollapsed(entry.file.file, !collapsed())
+                              }}
                               ref={(header: BoxRenderable) => {
                                 // Move the original title without changing flow, bounded by its own card.
                                 header.onLifecyclePass = () => {
@@ -1316,10 +1326,11 @@ export function DiffViewerContent(props: {
                               paddingRight={1}
                               paddingBottom={1}
                             >
+                              <text fg={theme.text.muted} flexShrink={0}>{collapsed() ? "▸" : "▾"}</text>
                               <box flexGrow={1} minWidth={0}>
                                 <FilePath
                                   value={entry.file.file}
-                                  maxWidth={Math.max(1, patchPaneWidth() - countsWidth() - 2)}
+                                  maxWidth={Math.max(1, patchPaneWidth() - countsWidth() - 4)}
                                   fg={theme.text.muted}
                                   basenameFg={reviewed() ? theme.text.muted : theme.text.base}
                                 />
