@@ -97,6 +97,20 @@ function modified(name: string, context: number): DiffFile {
     patch: `@@ -${range} +${range} @@\n${rows.join("\n")}\n` }
 }
 
+test("single-file and tree headers show line totals for the whole diff", async () => {
+  const { ui, run, dispose } = await renderReview(true, lines => [
+    modified("a.txt", lines), file("b.txt", 30),
+  ], 140)
+  try {
+    await ui.renderOnce()
+    expect(ui.captureCharFrame()).toContain("+31 -1 0/2")
+    await run("diff.toggle_file_tree")
+    expect(ui.captureCharFrame()).toContain("+31 -1 0/2")
+  } finally {
+    dispose()
+  }
+})
+
 for (const width of [80, 120]) {
   test(`${width < 100 ? "unified" : "split"} context changes keep the center line or nearest change in place`, async () => {
     const { ui, run, dispose } = await renderReview(false, lines => [

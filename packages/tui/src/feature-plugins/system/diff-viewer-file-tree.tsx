@@ -28,6 +28,7 @@ export type DiffViewerFileTreeProps = {
   readonly onFileContextMenu?: (fileIndex: number, event: MouseEvent) => void
   readonly source?: string
   readonly sourceDetail?: string
+  readonly summary: JSX.Element
   readonly onSwitchSource?: () => void
   readonly footer?: JSX.Element
 }
@@ -49,7 +50,6 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
   const faint = createMemo(() => tint(theme.text.muted, theme.background.raised.base, 0.45))
   // Rails are pure texture; keep them barely above the surface.
   const rail = createMemo(() => tint(theme.text.muted, theme.background.raised.base, 0.7))
-  const reviewedCount = createMemo(() => props.files.filter((file) => props.reviewedFileNames?.has(file.file)).length)
   const contentWidth = () => Math.max(0, props.width - 4 - FILE_TREE_STATUS_WIDTH - 1)
   let scroll: ScrollBoxRenderable | undefined
 
@@ -110,10 +110,7 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
               </text>
             </Show>
           </box>
-          <text id="diff-review-count" fg={theme.text.muted} wrapMode="none" flexShrink={0}>
-            {reviewedCount()}/{props.files.length}
-            {props.source ? "" : " reviewed"}
-          </text>
+          {props.summary}
         </box>
         <scrollbox
           id="diff-files"

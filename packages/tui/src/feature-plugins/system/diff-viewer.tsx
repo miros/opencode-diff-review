@@ -425,6 +425,15 @@ export function DiffViewerContent(props: {
   const theme = useTheme()
   const currentSyntax = useThemes().currentSyntax
   const files = createMemo(() => props.files)
+  const totals = createMemo(() => {
+    let additions = 0
+    let deletions = 0
+    for (const file of files()) {
+      additions += file.additions
+      deletions += file.deletions
+    }
+    return { additions, deletions }
+  })
   const comments = createMemo(() => props.review?.comments() ?? [])
   const active = createMemo(() => comments().filter(isActive).length)
   const openComments = () => { if (props.review) showComments(props.context, props.review, jumpToComment, focusedComment()) }
@@ -1104,6 +1113,16 @@ export function DiffViewerContent(props: {
     commands,
   }))
 
+  const DiffSummary = () => (
+    <box flexDirection="row" gap={1} flexShrink={0}>
+      <text fg={theme.diff.text.added}>+{totals().additions}</text>
+      <text fg={theme.diff.text.removed}>-{totals().deletions}</text>
+      <text id="diff-review-count" fg={theme.text.muted} wrapMode="none">
+        {files().filter((file) => reviewedFileNames().has(file.file)).length}/{files().length}
+      </text>
+    </box>
+  )
+
   return (
     <box width="100%" height="100%" backgroundColor={surface()}>
       <Show when={!showFileTree()}>
@@ -1145,9 +1164,7 @@ export function DiffViewerContent(props: {
               </text>
             </Show>
           </box>
-          <text id="diff-review-count" fg={theme.text.muted} flexShrink={0} wrapMode="none">
-            {files().filter((file) => reviewedFileNames().has(file.file)).length}/{files().length}
-          </text>
+          <DiffSummary />
         </box>
       </Show>
       <box flexGrow={1} minHeight={0}>
@@ -1184,6 +1201,7 @@ export function DiffViewerContent(props: {
             <box flexDirection="row" flexGrow={1} minHeight={0}>
               <Show when={showFileTree()}>
                 <DiffViewerFileTree
+                  summary={<DiffSummary />}
                   review={props.review}
                   files={files()}
                   loading={props.loading ?? false}
