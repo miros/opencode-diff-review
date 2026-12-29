@@ -1022,6 +1022,7 @@ export function DiffViewerContent(props: {
   ]
 
   const openSwitchDiffDialog = () => {
+    const compareTitle = "Compare revisions"
     dialog.show(() => (
       <DialogSelect<DiffMode | "base" | Comparison["kind"]>
         title="Diff source"
@@ -1032,7 +1033,6 @@ export function DiffViewerContent(props: {
           ...props.sources.map((source) => ({
             value: source,
             title: DIFF_SOURCES[source].label,
-            titleView: DIFF_SOURCES[source].label.padEnd(11),
             description: DIFF_SOURCES[source].description,
             onSelect() {
               dialog.clear()
@@ -1041,7 +1041,7 @@ export function DiffViewerContent(props: {
           })),
           ...(["compare", "show"] as const).map(kind => ({
             value: kind,
-            title: kind === "compare" ? "Compare revisions" : "Show commit",
+            title: kind === "compare" ? compareTitle : "Show commit",
             description: kind === "compare" ? "Branches, tags or commits" : "Changes in one commit",
             onSelect() {
               dialog.clear()
@@ -1052,14 +1052,13 @@ export function DiffViewerContent(props: {
             ? [
                 {
                   title: "Base",
-                  titleView: "Base".padEnd(11),
                   value: "base" as const,
                   description: props.sourceBase?.name ?? "Choose…",
                   onSelect: props.onChooseBase,
                 },
               ]
             : []),
-        ]}
+        ].map(option => ({ ...option, titleView: option.title.padEnd(compareTitle.length) }))}
       />
     ))
   }
@@ -1606,7 +1605,6 @@ function DiffViewerHelpDialog(props: { context: Plugin.Context; single: boolean;
           ),
         )}
         horizontalScrollbarOptions={{ visible: false }}
-        verticalScrollbarOptions={{ visible: false }}
       >
         <box gap={1}>
           <For each={groups}>
