@@ -36,8 +36,15 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
     ].map(c => ({ ...c, side: "new" as const, id: String(c.line), end: c.line + (c.line === 40 ? 14 : 1), body: `note ${c.line}`, snippet: "" })))
     const review = {
       comments,
-      edit(target: Anchor) {
-        setComments(previous => [...previous, { ...target, id: "whole", body: "Check naming" }])
+      edit(target: Anchor, existing?: LocatedComment) {
+        if (existing) setComments(previous => previous.map(c => c.id === existing.id ? { ...c, body: "Edited" } : c))
+        else setComments(previous => [...previous, { ...target, id: "whole", body: "Check naming" }])
+      },
+      toggle(comment: LocatedComment) {
+        setComments(previous => previous.map(c => c.id === comment.id ? { ...c, active: c.active === false } : c))
+      },
+      remove(comment: LocatedComment) {
+        setComments(previous => previous.filter(c => c.id !== comment.id))
       },
     } as unknown as Review
     const commands = new Map<string, KeymapCommand>()
@@ -229,7 +236,39 @@ test("the file menu adds a whole-file comment alongside line comments and naviga
   }
 })
 
-test("hovering a file header comment highlights the full row", async () => {
+test("right-click actions edit, toggle and delete only the selected comment", async () => {
+  const { ui, dispose } = await renderReview(true)
+  try {
+    await ui.renderOnce()
+    const click = async (label: string, right = false) => {
+      const rows = ui.captureCharFrame().split("\n")
+      const y = rows.findIndex(row => row.includes(label))
+      expect(y).toBeGreaterThanOrEqual(0)
+      await ui.mockMouse.click(rows[y].indexOf(label), y, right ? MouseButton.RIGHT : MouseButton.LEFT)
+      await ui.renderOnce()
+    }
+    await click("a.txt", true)
+    await click("Add file comment")
+    await click("note 20", true)
+    expect(ui.captureCharFrame()).not.toContain("Mark complete")
+    await click("Turn off")
+    expect(ui.captureCharFrame()).toContain("○ 20-21: note 20")
+    await click("note 20", true)
+    await click("Turn on")
+    expect(ui.captureCharFrame()).toContain("● 20-21: note 20")
+    await click("Check naming", true)
+    await click("Edit")
+    expect(ui.captureCharFrame()).toContain("file: Edited")
+    await click("file: Edited", true)
+    await click("Delete")
+    expect(ui.captureCharFrame()).not.toContain("file: Edited")
+    expect(ui.captureCharFrame()).toContain("20-21: note 20")
+  } finally {
+    dispose()
+  }
+})
+
+test("the full comment row stays highlighted while its context menu is open", async () => {
   const { ui, dispose } = await renderReview(true)
   try {
     await ui.renderOnce()
@@ -243,8 +282,18 @@ test("hovering a file header comment highlights the full row", async () => {
     const highlighted = background()
     const cells = ui.captureSpans().lines[y].spans.flatMap(span => Array(span.width).fill(span.bg))
     expect(cells[70]).toEqual(highlighted)
+    await ui.mockMouse.click(70, y, MouseButton.RIGHT)
+    await ui.renderOnce()
+    await ui.mockMouse.moveTo(72, y + 1)
+    await ui.renderOnce()
+    expect(ui.captureCharFrame()).toContain("Turn off")
+    expect(background()).toEqual(highlighted)
     await ui.mockMouse.moveTo(0, 0)
     await ui.renderOnce()
+    expect(background()).toEqual(highlighted)
+    await ui.mockMouse.click(0, 0)
+    await ui.renderOnce()
+    expect(ui.captureCharFrame()).not.toContain("Turn off")
     expect(background()).toEqual(initial)
   } finally {
     dispose()

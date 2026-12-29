@@ -4,10 +4,13 @@ import { BoxRenderable, MouseButton } from "@opentui/core"
 import { Portal } from "@opentui/solid"
 import { useTerminalDimensions } from "../../util/terminal-dimensions"
 import { createSignal, Index, onCleanup } from "solid-js"
+import type { Review } from "../../review/controller"
+import { isActive, type LocatedComment } from "../../review/model"
 
 export function DiffFileMenu(props: {
   context: Plugin.Context
-  state: { fileIndex: number; x: number; y: number }
+  state: { x: number; y: number; comment?: LocatedComment }
+  review?: Review
   reviewed: boolean
   onToggle: () => void
   onComment?: () => void
@@ -17,18 +20,24 @@ export function DiffFileMenu(props: {
   const theme = props.context.theme
   const [selected, setSelected] = createSignal<number>()
   const current = () => selected() ?? 0
-  const items = () => [
+  const { comment } = props.state
+  const review = props.review
+  const items = () => comment && review ? [
+    { label: "Edit", run: () => review.edit(comment, comment) },
+    { label: isActive(comment) ? "Turn off" : "Turn on", run: () => review.toggle(comment) },
+    { label: "Delete", run: () => review.remove(comment) },
+  ] : [
     { label: props.reviewed ? "Mark incomplete" : "Mark complete", run: props.onToggle },
     ...(props.onComment ? [{ label: "Add file comment", run: props.onComment }] : []),
   ]
-  const width = () => Math.min(19, dimensions().width)
+  const width = () => Math.min(comment ? 10 : 19, dimensions().width)
   const run = (index: number) => {
     const item = items()[index]
     props.onClose()
     item.run()
   }
   onCleanup(props.context.keymap.mode.push("menu"))
-  props.context.keymap.layer(() => ({
+  if (!comment) props.context.keymap.layer(() => ({
     mode: "menu",
     commands: [
       { bind: "escape,ctrl+c", title: "Close file menu", group: "Diff", run: props.onClose },

@@ -64,7 +64,7 @@ const CONTEXT_STEP = 4
 type DiffMode = DiffSource
 type DiffView = "split" | "unified"
 type SelectedHunk = { readonly fileIndex: number; readonly hunkIndex: number; readonly scrollTop: number }
-type FileMenuState = { readonly fileIndex: number; readonly x: number; readonly y: number }
+type FileMenuState = { readonly fileIndex: number; readonly x: number; readonly y: number; readonly comment?: LocatedComment }
 
 export type DiffFile = {
   readonly file: string
@@ -762,12 +762,12 @@ export function DiffViewerContent(props: {
     scrollToPatchFileIndexAfterRender(nextFileIndex)
   }
 
-  const openFileMenu = (fileIndex: number, event: MouseEvent) => {
+  const openFileMenu = (fileIndex: number, event: MouseEvent, comment?: LocatedComment) => {
     if (event.button !== MouseButton.RIGHT) return
     event.preventDefault()
     event.stopPropagation()
     props.panel?.focus()
-    setFileMenu({ fileIndex, x: event.x, y: event.y })
+    setFileMenu({ fileIndex, x: event.x, y: event.y, comment })
   }
 
   const close = () => {
@@ -1349,7 +1349,7 @@ export function DiffViewerContent(props: {
                                   <For each={notes()}>
                                     {(c) => {
                                       const [hovered, setHovered] = createSignal(false)
-                                      const highlighted = () => hovered() ||
+                                      const highlighted = () => hovered() || fileMenu()?.comment?.id === c.id ||
                                         (c.side === "file" && focusedComment() === c.id)
                                       return (
                                         <box
@@ -1359,6 +1359,7 @@ export function DiffViewerContent(props: {
                                           paddingLeft={2}
                                           onMouseOver={() => setHovered(true)}
                                           onMouseOut={() => setHovered(false)}
+                                          onMouseDown={event => openFileMenu(entry.fileIndex, event, c)}
                                           onMouseUp={event => { if (event.button === MouseButton.LEFT) jumpToComment(c) }}
                                         >
                                           <text fg={isActive(c) ? theme.text.action.secondary.base : theme.text.muted}>
@@ -1526,6 +1527,7 @@ export function DiffViewerContent(props: {
           <DiffFileMenu
             context={props.context}
             state={state}
+            review={props.review}
             reviewed={reviewedFileNames().has(files()[state.fileIndex]?.file ?? "")}
             onToggle={() => toggleFileReviewed(state.fileIndex)}
             onComment={props.review && (() => {
