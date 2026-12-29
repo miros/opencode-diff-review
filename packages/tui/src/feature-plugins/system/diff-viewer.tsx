@@ -111,14 +111,29 @@ async function pickComparison(ctx: Plugin.Context, directory: string, kind: Comp
   const { dialog } = ctx.ui
   const options = await revisionOptions(directory)
   async function pick(title: string, working = false) {
-    const ref = await dialog.select({
-      title,
-      options: [
-        ...(working ? [{ title: "Working tree", value: "" }] : []),
-        { title: "Enter a revision…", value: ":manual" },
-        ...options,
-      ],
-    })
+    const choices = [
+      ...(working ? [{ title: "Working tree", value: "" }] : []),
+      { title: "Enter a revision…", value: ":manual" },
+      ...options,
+    ]
+    const ref = kind === "show"
+      ? await new Promise<string | undefined>(resolve => {
+          dialog.show(() => (
+            <DialogSelect
+              title={title}
+              noMatchView={<text fg={ctx.theme.text.muted}>No matching revisions</text>}
+              options={choices.map(choice => ({
+                ...choice,
+                onSelect() {
+                  resolve(choice.value)
+                  dialog.clear()
+                },
+              }))}
+            />
+          ), () => resolve(undefined))
+          dialog.set({ size: "large" })
+        })
+      : await dialog.select({ title, options: choices })
     if (ref !== ":manual") return ref
     return (await dialog.prompt({ title, placeholder: "Branch, tag, SHA or HEAD~3" }))?.trim() || undefined
   }
@@ -300,10 +315,12 @@ function DiffViewer(props: {
         })
         setMode(mode)
       }}
-      onCompare={async kind => {
+      onCompare={async request => {
         const target = comparison()
         try {
-          const selection = await pickComparison(props.context, location().directory, kind)
+          const selection = typeof request === "string"
+            ? await pickComparison(props.context, location().directory, request)
+            : request
           if (selection) target.set(selection)
         } catch (error) {
           props.context.ui.toast.show({ variant: "error", message: error instanceof Error ? error.message : "Could not load revisions" })
@@ -406,7 +423,7 @@ export function DiffViewerContent(props: {
   error?: unknown
   mode: DiffMode
   comparison?: Comparison
-  onCompare?: (kind: Comparison["kind"]) => void
+  onCompare?: (request: Comparison["kind"] | Comparison) => void
   sources: readonly DiffMode[]
   sourceDetail?: string
   sourceBase?: Pick<Vcs.Base, "name" | "ref"> | null
@@ -1086,11 +1103,11 @@ export function DiffViewerContent(props: {
   const openSwitchDiffDialog = () => {
     const compareTitle = "Compare revisions"
     dialog.show(() => (
-      <DialogSelect<DiffMode | "base" | Comparison["kind"]>
+      <DialogSelect<DiffMode | "base" | "last" | Comparison["kind"]>
         title="Diff source"
         skipFilter={true}
         renderFilter={false}
-        current={props.comparison?.kind ?? mode()}
+        current={props.comparison?.kind === "show" && props.comparison.revision === "HEAD" ? "last" : props.comparison?.kind ?? mode()}
         options={[
           ...props.sources.map((source) => ({
             value: source,
@@ -1101,6 +1118,15 @@ export function DiffViewerContent(props: {
               props.onSwitchSource(source)
             },
           })),
+          {
+            value: "last" as const,
+            title: "Last commit",
+            description: "Changes in HEAD",
+            onSelect() {
+              dialog.clear()
+              props.onCompare?.({ kind: "show", revision: "HEAD" })
+            },
+          },
           ...(["compare", "show"] as const).map(kind => ({
             value: kind,
             title: kind === "compare" ? compareTitle : "Show commit",

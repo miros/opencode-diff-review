@@ -5,9 +5,7 @@ import { testRender, useRenderer } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import { DialogSelect } from "./packages/tui/src/ui/dialog-select"
 
-test("branch search selects the first result and restores the current branch when cleared", async () => {
-  const branches = Array.from({ length: 30 }, (_, i) => `branch-${i}`)
-  const [results, setResults] = createSignal<string[]>([])
+async function renderPicker(title: string, results: () => string[], options: { current?: string; skipFilter?: boolean } = {}) {
   const commands = new Map<string, KeymapCommand>()
   const chosen: string[] = []
   const color = "#ffffff"
@@ -25,14 +23,39 @@ test("branch search selects the first result and restores the current branch whe
     return (
       <PluginContextProvider value={ctx}>
         <DialogSelect
-          title="Base branch"
-          current="branch-24"
+          title={title}
+          {...options}
           options={results().map(value => ({ value, title: value, onSelect: () => { chosen.push(value) } }))}
         />
       </PluginContextProvider>
     )
-  }, { width: 60, height: 24 })
+  }, { width: 88, height: 24 })
   const run = (name: string) => commands.get(`dialog.select.${name}`)!.run()
+  return { ui, run, chosen }
+}
+
+test("commit titles use the available width and search matches hidden text", async () => {
+  const title = "b897a85 Match OpenCode dialog spacing and headers across terminals"
+  const long = "6899d9c Open diff lines in Zed and add shortcuts and menu actions to expand or collapse all files"
+  const { ui, run, chosen } = await renderPicker("Show commit", () => [title, long])
+  try {
+    await ui.renderOnce()
+    await ui.renderOnce()
+    expect(ui.captureCharFrame()).toContain(title)
+    expect(ui.captureCharFrame()).not.toContain("shortcuts")
+    for (const key of "shortcuts") ui.mockInput.pressKey(key)
+    await ui.renderOnce()
+    run("submit")
+    expect(chosen).toEqual([long])
+  } finally {
+    ui.renderer.destroy()
+  }
+})
+
+test("branch search selects the first result and restores the current branch when cleared", async () => {
+  const branches = Array.from({ length: 30 }, (_, i) => `branch-${i}`)
+  const [results, setResults] = createSignal<string[]>([])
+  const { ui, run, chosen } = await renderPicker("Base branch", results, { current: "branch-24", skipFilter: true })
   try {
     setResults(branches)
     await ui.renderOnce()

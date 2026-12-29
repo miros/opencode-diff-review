@@ -3,7 +3,8 @@ import { PluginContextProvider, type Plugin } from "@opencode/plugin/tui"
 import type { KeymapCommand } from "@opencode/plugin/tui/context"
 import { MouseButton, parseKeypress, RGBA, SyntaxStyle } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
-import { createMemo, createSignal } from "solid-js"
+import { createMemo, createSignal, type JSX } from "solid-js"
+import type { Comparison } from "./packages/tui/src/review/git"
 import * as themes from "./packages/tui/src/context/theme"
 import { DiffViewerContent, type DiffFile } from "./packages/tui/src/feature-plugins/system/diff-viewer"
 import type { Review } from "./packages/tui/src/review/controller"
@@ -48,6 +49,8 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
       },
     } as unknown as Review
     const commands = new Map<string, KeymapCommand>()
+    const [comparison, setComparison] = createSignal<Comparison>()
+    const [dialog, setDialog] = createSignal<() => JSX.Element>()
     const fg = RGBA.fromHex("#eeeeee")
     const bg = RGBA.fromHex("#181818")
     const theme = {
@@ -63,7 +66,14 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
       style = SyntaxStyle.fromStyles({}, renderer.nativeScene)
       syntax.mockReturnValue({ currentSyntax: () => style })
       const ctx = {
-        renderer, theme, storage: { store: () => [{}] }, ui: { dialog: {} },
+        renderer, theme: { ...theme, surface: () => ({
+          text: { ...theme.text, formfield: { selected: fg }, action: { primary: { focused: fg } } },
+          background: theme.background,
+        }) }, storage: { store: () => [{}] }, ui: { dialog: {
+          show: (render: () => JSX.Element) => setDialog(() => render),
+          clear: () => setDialog(undefined),
+          set: () => {},
+        } },
         keymap: { mode: { push: () => () => {} }, shortcuts: () => [], layer(factory: () => { commands: KeymapCommand[] }) {
           for (const command of factory().commands) {
             for (const key of String(command.bind ?? command.id).split(",")) commands.set(key, command)
@@ -74,8 +84,12 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
       const patches = createMemo(() => getFiles?.(lines()) ?? files.map(file => ({ ...file, context: lines() })))
       return <PluginContextProvider value={ctx}>
         <DiffViewerContent directory="/work/my project" context={ctx} files={patches()} review={review} preferences={{ single, tree: false }}
+          comparison={comparison()} onCompare={request => {
+            if (typeof request !== "string") setComparison(request)
+          }}
           contextLines={lines()} onContextChange={setLines}
           mode="working" sources={["working"]} onClose={() => {}} onSwitchSource={() => {}} />
+        <box position="absolute" width="100%" zIndex={100}>{dialog()?.()}</box>
       </PluginContextProvider>
     }, { width, height: 24 })
     const run = async (key: string, frames = 4) => {
@@ -89,12 +103,25 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
       await ui.mockMouse.click(rows[y].indexOf(name), y)
       await ui.renderOnce()
     }
-    return { ui, run, clickTitle, dispose() {
+    return { ui, run, clickTitle, comparison, dispose() {
       syntax.mockRestore()
       ui.renderer.destroy()
       style.destroy()
     } }
 }
+
+test("Last commit opens HEAD directly and remains selected in the source picker", async () => {
+  const { ui, run, clickTitle, comparison, dispose } = await renderReview(false)
+  try {
+    await run("diff.switch_source")
+    await clickTitle("Last commit")
+    expect(comparison()).toEqual({ kind: "show", revision: "HEAD" })
+    await run("diff.switch_source")
+    expect(ui.captureCharFrame()).toContain("● Last commit")
+  } finally {
+    dispose()
+  }
+})
 
 for (const single of [true, false]) {
   test(`clicking a file title collapses and expands its diff in ${single ? "single" : "all"} file view`, async () => {

@@ -15,7 +15,14 @@ export function DialogSelect<T>(props: {
   const dimensions = useTerminalDimensions()
   const [selected, setSelected] = createSignal(0)
   const [filter, setFilter] = createSignal("")
-  const flat = createMemo(() => props.options)
+  const flat = createMemo(() => {
+    if (props.skipFilter || !filter().trim()) return props.options
+    const terms = filter().trim().toLowerCase().split(/\s+/)
+    return props.options.filter(option => {
+      const title = option.title.toLowerCase()
+      return terms.every(term => title.includes(term))
+    })
+  })
   const limit = () => Math.max(1, Math.floor(dimensions().height / 2) - 6)
   const acceleration = getScrollAcceleration()
   let scroll: ScrollBoxRenderable | undefined
@@ -125,8 +132,8 @@ export function DialogSelect<T>(props: {
                   >
                     <Show when={current()}><text flexShrink={0} fg={color()}>●</text></Show>
                     <text flexGrow={1} fg={color()} attributes={active() ? TextAttributes.BOLD : undefined}
-                      overflow="hidden" wrapMode="none">
-                      {option.titleView ?? (option.title.length > 61 ? option.title.slice(0, 60) + "…" : option.title)}
+                      overflow="hidden" wrapMode="none" truncate>
+                      {option.titleView ?? option.title}
                       <Show when={option.description}>
                         <span style={{ fg: active() ? color() : theme.text.muted }}>{" " + option.description}</span>
                       </Show>
