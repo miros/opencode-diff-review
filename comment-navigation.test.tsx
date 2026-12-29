@@ -39,9 +39,9 @@ async function renderReview(single: boolean, getFiles?: (context: number) => Dif
     const fg = RGBA.fromHex("#eeeeee")
     const bg = RGBA.fromHex("#181818")
     const theme = {
-      text: { base: fg, muted: fg, action: { secondary: { base: fg }, primary: { disabled: fg } } },
-      background: { base: bg, selection: RGBA.fromHex("#446688"), raised: { high: bg }, action: { primary: { focused: fg } } },
-      diff: { text: { hunkHeader: fg }, background: { context: bg, added: bg, removed: bg },
+      text: { base: fg, muted: fg, action: { secondary: { base: fg }, primary: { disabled: fg, selected: fg } } },
+      background: { base: bg, selection: RGBA.fromHex("#446688"), raised: { base: bg, high: bg }, action: { primary: { focused: fg } } },
+      diff: { text: { hunkHeader: fg, added: fg }, background: { context: bg, added: bg, removed: bg },
         highlight: { added: fg, removed: fg }, lineNumber: { text: fg, background: { added: bg, removed: bg } } },
     }
     const syntax = spyOn(themes, "useThemes")
@@ -128,6 +128,35 @@ for (const width of [80, 120]) {
   })
 }
 
+test("hover reveals truncated filenames without resizing the tree", async () => {
+  const name = "diff-viewer-file-tree-with-a-long-name.txt"
+  const { ui, run, dispose } = await renderReview(true, () => [file("a.txt", 60), file(name, 2)], 120)
+  try {
+    await run("diff.toggle_file_tree")
+    const rows = () => ui.captureCharFrame().split("\n")
+    const y = rows().findIndex(line => line.includes("…") && line.includes(".txt") && line.includes("diff"))
+    expect(y).toBeGreaterThan(0)
+    const initial = rows()[y]
+    const x = initial.indexOf("…")
+    const column = () => rows().find(line => line.includes("a.txt line 8"))!.indexOf("a.txt line 8")
+    const before = column()
+    await ui.mockMouse.moveTo(x, y)
+    await ui.renderOnce()
+    expect(rows()[y]).toContain(name)
+    expect(column()).toBe(before)
+    await ui.mockMouse.moveTo(0, 0)
+    await ui.renderOnce()
+    expect(rows()[y]).toBe(initial)
+    await ui.mockMouse.moveTo(x, y)
+    await ui.renderOnce()
+    await ui.mockMouse.click(x, y)
+    for (let i = 0; i < 4; i++) await ui.renderOnce()
+    expect(ui.captureCharFrame()).toContain(`${name} line 1`)
+  } finally {
+    dispose()
+  }
+})
+
 test("hovering a file header comment highlights the full row", async () => {
   const { ui, dispose } = await renderReview(true)
   try {
@@ -185,7 +214,35 @@ test("context shortcuts and buttons adjust by four lines down to zero and preser
   }
 })
 
+test("the footer hides scroll progress when the diff fits", async () => {
+  const { ui, run, dispose } = await renderReview(false, () => [file("short.txt", 2)])
+  try {
+    await run("diff.first")
+    expect(ui.captureCharFrame()).toContain("short.txt line 2")
+    expect(ui.captureCharFrame()).not.toContain("%")
+  } finally {
+    dispose()
+  }
+})
+
 for (const single of [false, true]) {
+  test(`scroll progress covers ${single ? "the selected file" : "all files"}`, async () => {
+    const { ui, run, dispose } = await renderReview(single)
+    const progress = () => Number(ui.captureCharFrame().match(/Context:.*?(\d+)%/)?.[1])
+    try {
+      await run("diff.first")
+      expect(progress()).toBe(0)
+      await run("alt+]")
+      expect(ui.captureCharFrame()).toContain("a.txt line 20")
+      if (single) expect(progress()).toBeGreaterThan(10)
+      else expect(progress()).toBeLessThan(2)
+      await run("diff.last")
+      expect(progress()).toBe(100)
+    } finally {
+      dispose()
+    }
+  })
+
   test(`${single ? "single" : "all"} file navigation wraps, skips orphans and reveals offscreen comments`, async () => {
     const { ui, run, dispose } = await renderReview(single)
     const checkPosition = (line: string) => {

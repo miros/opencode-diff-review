@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { MouseButton, TextAttributes, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
+import { MouseButton, TextAttributes, type MouseEvent, type OptimizedBuffer, type ScrollBoxRenderable, type TextRenderable } from "@opentui/core"
 import { useRenderer } from "../../context/renderer"
 import { truncateFilePath } from "../../ui/file-path"
 import { stringWidth } from "../../util/string-width"
@@ -7,7 +7,7 @@ import { useTheme } from "../../context/theme"
 import type { Review } from "../../review/controller"
 import { ACTIVE_MARKER_COLOR, fileMarkers, isActive, marker as commentMarker } from "../../review/model"
 import { tint } from "../../theme/color"
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js"
 import { buildFileTree, flattenFileTree, type FileTreeItem, type FileTreeRow } from "./diff-viewer-file-tree-utils"
 
 const FILE_TREE_STATUS_WIDTH = 1
@@ -174,6 +174,21 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
                       if (row.kind === "directory") return truncateDirectoryChain(row.name, width)
                       return truncateFilePath(row.name, width)
                     }
+                    let label: TextRenderable
+                    createEffect(() => {
+                      if (!hovered() || row.kind !== "file" || name() === row.name) return
+                      const y = label.y
+                      const width = stringWidth(row.name)
+                      // Paint outside the scrollbox without intercepting mouse events.
+                      const paint = (buffer: OptimizedBuffer) => {
+                        if (label.isDestroyed || label.y !== y) return
+                        const x = Math.max(0, Math.min(label.x, buffer.width - width - FILE_TREE_STATUS_WIDTH - 2))
+                        buffer.drawText(row.name, x, y, foreground(), background(), selected() ? TextAttributes.BOLD : 0)
+                        if (x + width < buffer.width) buffer.drawText(` ${status()} `, x + width, y, statusColor(), background())
+                      }
+                      renderer.addPostProcessFn(paint)
+                      onCleanup(() => renderer.removePostProcessFn(paint))
+                    })
                     const parent = () => {
                       const file = row.fileIndex === undefined ? "" : (props.files[row.fileIndex]?.file ?? "")
                       const directory = file.slice(0, Math.max(0, file.lastIndexOf("/")))
@@ -207,6 +222,7 @@ export function DiffViewerFileTree(props: DiffViewerFileTreeProps) {
                           </text>
                           <box flexGrow={1} minWidth={0} marginRight={1}>
                             <text
+                              ref={(element: TextRenderable) => (label = element)}
                               fg={foreground()}
                               attributes={selected() ? TextAttributes.BOLD : undefined}
                               wrapMode="none"

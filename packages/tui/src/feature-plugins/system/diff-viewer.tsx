@@ -466,6 +466,7 @@ export function DiffViewerContent(props: {
   const [focusedComment, setFocusedComment] = createSignal<string>()
   const [revealedReviewed, setRevealedReviewed] = createSignal<ReadonlySet<string>>(new Set())
   const helpShortcut = () => props.context.keymap.shortcuts("diff.help")[0]
+  const [scrollProgress, setScrollProgress] = createSignal<number>()
   let scroll: ScrollBoxRenderable | undefined
   const patchNodeByFileIndex = new Map<number, BoxRenderable>()
   const patchDiffByFileIndex = new Map<number, PatchDiffRef>()
@@ -1218,6 +1219,8 @@ export function DiffViewerContent(props: {
                     // The fixed edge belongs to the visible card, not the tree selection.
                     edge.onLifecyclePass = () => {
                       if (!scroll) return
+                      const range = scroll.scrollHeight - scroll.viewport.height
+                      setScrollProgress(range > 0 ? Math.floor((100 * scroll.scrollTop) / range) : undefined)
                       const entry = visiblePatchFiles().findLast(
                         (entry) => (patchNodeByFileIndex.get(entry.fileIndex)?.y ?? Infinity) <= scroll!.viewport.y,
                       )
@@ -1227,7 +1230,10 @@ export function DiffViewerContent(props: {
                           : theme.diff.background.context
                     }
                     renderer.registerLifecyclePass(edge)
-                    onCleanup(() => renderer.unregisterLifecyclePass(edge))
+                    onCleanup(() => {
+                      renderer.unregisterLifecyclePass(edge)
+                      setScrollProgress(undefined)
+                    })
                   }}
                   height={1}
                   flexShrink={0}
@@ -1440,6 +1446,9 @@ export function DiffViewerContent(props: {
             if (event.button === MouseButton.LEFT) increaseContext()
           }}>{" + "}</text>
         </box>
+        <Show when={scrollProgress() !== undefined}>
+          <text fg={theme.text.muted} flexShrink={0}>{`${scrollProgress()}%`.padStart(4)}</text>
+        </Show>
       </box>
       <Show when={compact()}>
         {/* Docked, the footer sits on the terminal background, eased in by a half-cell like the prompt. */}
